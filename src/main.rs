@@ -12,6 +12,8 @@
 mod emit;
 mod form;
 mod i18n;
+mod ui;
+mod flow;
 
 use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
@@ -679,7 +681,8 @@ fn flags() -> HashMap<String, String> {
     .into_iter()
     .map(|(k, v)| (k.to_string(), v.to_string()))
     .collect();
-    let mut a = std::env::args().skip(1);
+    let sub = std::env::args().nth(1).is_some_and(|a| a == "setup") as usize;
+    let mut a = std::env::args().skip(1 + sub);
     while let Some(arg) = a.next() {
         let k = arg.trim_start_matches('-');
         let (k, v) = match k.split_once('=') {
@@ -742,10 +745,34 @@ fn emit_main(target: &str) -> ! {
     exit(0)
 }
 
+/// Run the disk/mode/confirm screens until `wz.done` is set.
+fn disk_loop(term: &mut Term, wz: &mut Wizard) {
+    while wz.done.is_none() {
+        // draw() re-reads the size first, so a console that grows (late KMS) gets a full repaint
+        if let Err(e) = term.draw(|fr| wz.draw(fr)) {
+            wz.done = Some(Err(1));
+            eprintln!("draw: {e}");
+            break;
+        }
+        match event::read() {
+            Ok(Event::Key(k)) => {
+                if let Some(k) = key_of(&k) {
+                    wz.key(k)
+                }
+            }
+            Ok(_) => {} // resize, focus: redraw
+            Err(_) => wz.done = Some(Err(1)), // tty gone
+        }
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.get(1).map(String::as_str) == Some("emit") {
         emit_main(args.get(2).map(String::as_str).unwrap_or(""));
+    }
+    if args.get(1).map(String::as_str) == Some("setup") {
+        flow::main();
     }
     let f = flags();
     let t = Catalog::load(&f["i18n"], &f["lang"]);
@@ -790,23 +817,7 @@ fn main() {
         done: None,
     };
     wz.to_disk();
-    while wz.done.is_none() {
-        // draw() re-reads the size first, so a console that grows (late KMS) gets a full repaint
-        if let Err(e) = term.draw(|fr| wz.draw(fr)) {
-            wz.done = Some(Err(1));
-            eprintln!("draw: {e}");
-            break;
-        }
-        match event::read() {
-            Ok(Event::Key(k)) => {
-                if let Some(k) = key_of(&k) {
-                    wz.key(k)
-                }
-            }
-            Ok(_) => {} // resize, focus: redraw
-            Err(_) => wz.done = Some(Err(1)), // tty gone
-        }
-    }
+    disk_loop(&mut term, &mut wz);
     let _ = terminal::disable_raw_mode();
     let _ = execute!(term.backend_mut(), cursor::Show, LeaveAlternateScreen);
     drop(term);

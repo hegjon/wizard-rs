@@ -71,6 +71,13 @@ export kernel_choice=linux-omarchy iso_arch=x86_64 OMARCHY_SETTINGS_PACKAGE=omar
 export disk=/dev/sda disk_size=128035676160
 export needs_mklabel=false EFI_START_B=1048576 EFI_END_B=2148532224 ROOT_START_B=2148532224 ROOT_END_B=68718428160
 
+# ANSWERS=file: one case from `omarchy-wizard-rs setup` output (eval-able assignments).
+if [[ -n ${ANSWERS:-} ]]; then
+  set -a; source "$ANSWERS"; set +a
+  run "setup answers ($install_target, $(basename "$ANSWERS"))" "$install_target"
+  ((fails == 0)); exit
+fi
+
 run "full_disk plain" full_disk
 run "free_space plain" free_space
 needs_mklabel=true disk=/dev/nvme0n1 run "free_space mklabel nvme" free_space

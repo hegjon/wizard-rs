@@ -99,3 +99,24 @@ Rust shells out for probes only (lsblk, parted, findmnt, blkid, python3 shared-e
 - tests/emit-vs-bash.sh cuts write_user_files, write_free_space_config and the full-disk tail
   live out of the configurator and diffs: 14/14 identical (plain, deferred, aarch64, korean IM,
   odd size, hostile/empty/-n/-neE passwords).
+
+## Step 2 done: the prompt flow (`omarchy-wizard-rs setup`, src/{ui,flow}.rs)
+Contract with the configurator (assistant's design, not yet reviewed by Jonny):
+- `answers=$(omarchy-wizard-rs setup [-i18n DIR] [-logo F] [-lsblk FIX]) ; rc=$?` then `eval "$answers"`.
+  stdout = shell assignments, %q-style quoted: language keyboard keyboard_label keyboard_input_method
+  keyboard_xkb_layout defer_provisioning timezone username password password_hash hostname disk
+  install_target resume_stage. The TUI draws on /dev/tty; stderr carries abort.* only.
+- rc 0 done -> `omarchy-wizard-rs emit "$install_target"` (or bash writers) as today.
+  rc 1 aborted (abort.default + abort.retry already on stderr). rc 75 kmscon switch: answers so far
+  printed with resume_stage=user; rerun under kmscon with them exported -> starts at timezone.
+  rc 76 try mode picked on the greeter (Space; only offered when $TRY_LAYER exists).
+- Env read: OMARCHY_PATH OMARCHY_ISO_SHARE PRESET_FILE LANGUAGES_JSON TRY_LAYER OMARCHY_GREETER_READY_FILE
+  OMARCHY_KMSCON OMARCHY_KMSCON_XKB OMARCHY_KMSCON_FACE OMARCHY_DMI_DIR OMARCHY_DEVICE_TREE_MODEL OMARCHY_OEM.
+Verified in tmux (tests/setup-scenario.sh): happy path, try (76), Ctrl+C abort on greeter/timezone (1, both
+messages), owner deferral (Ctrl+C on language -> confirm -> straight to disk), invalid username / password
+mismatch notices, summary "change" -> language, disk Esc re-asks, ko untranslated note, kmscon switch
+(75, resume_stage=user) + resume -> summary -> 0. Answers from a real `setup` run fed through
+tests/emit-vs-bash.sh (ANSWERS=file): bash writers and `emit` byte-identical.
+Still bash-only / not in the Rust disk screens yet: shared-ESP warning (shared-esp.py), firmware notice
+lines, bitlocker/ESP checks of run_partition_decide (stay in bash, after setup returns free_space).
+Not wired into the configurator yet; not yet run on the x200 under kmscon.
