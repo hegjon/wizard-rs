@@ -1,0 +1,18 @@
+[package]
+name = "omarchy-wizard-rs"
+version = "0.1.0"
+edition = "2021"
+description = "Prototype: the configurator's disk screens (disk, mode, overwrite confirm) in Rust (ratatui)"
+
+[dependencies]
+libc = "0.2"
+ratatui = { version = "0.30.2", default-features = false, features = ["crossterm"] }
+serde_json = "1"
+unicode-width = "0.2"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

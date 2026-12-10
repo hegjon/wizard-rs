@@ -1,0 +1,45 @@
+{
+  "blockdevices": [
+    {
+      "name": "/dev/sda",
+      "type": "disk",
+      "size": 128035676160,
+      "rm": false,
+      "tran": "sata",
+      "vendor": "ATA     ",
+      "model": "SAMSUNG SSD PM830",
+      "pkname": null,
+      "fstype": null,
+      "mountpoint": null,
+      "pttype": "gpt",
+      "children": [
+        {
+          "name": "/dev/sda1",
+          "type": "part",
+          "size": 1073741824,
+          "rm": false,
+          "tran": null,
+          "vendor": null,
+          "model": null,
+          "pkname": "/dev/sda",
+          "fstype": "vfat",
+          "mountpoint": "/boot",
+          "pttype": "gpt"
+        },
+        {
+          "name": "/dev/sda2",
+          "type": "part",
+          "size": 100000000000,
+          "rm": false,
+          "tran": null,
+          "vendor": null,
+          "model": null,
+          "pkname": "/dev/sda",
+          "fstype": "ext4",
+          "mountpoint": "/",
+          "pttype": "gpt"
+        }
+      ]
+    }
+  ]
+}
