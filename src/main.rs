@@ -10,6 +10,8 @@
 //! the answer. No gum, and no terminal query (no OSC 11, no DA1), so nothing waits on a console
 //! that does not answer.
 mod emit;
+mod form;
+mod i18n;
 
 use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
