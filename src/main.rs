@@ -9,6 +9,8 @@
 //! Drawing: ratatui + crossterm to /dev/tty (as gum's UI goes), so `r=$(prog)` captures only
 //! the answer. No gum, and no terminal query (no OSC 11, no DA1), so nothing waits on a console
 //! that does not answer.
+mod emit;
+
 use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
 use std::os::fd::AsRawFd;
@@ -695,7 +697,54 @@ fn flags() -> HashMap<String, String> {
     f
 }
 
+/// `omarchy-wizard-rs emit full_disk|free_space`: the dry-run printout from the configurator's
+/// variables in the environment (the parity test feeds bash and this the same values).
+fn emit_main(target: &str) -> ! {
+    let e = |k: &str| std::env::var(k).unwrap_or_default();
+    let n = |k: &str| e(k).parse::<i64>().unwrap_or_else(|_| { eprintln!("{k}: not a number"); exit(2) });
+    let a = emit::Answers {
+        language: e("language"),
+        keyboard: e("keyboard"),
+        keyboard_label: e("keyboard_label"),
+        keyboard_input_method: e("keyboard_input_method"),
+        keyboard_xkb_layout: e("keyboard_xkb_layout"),
+        defer_provisioning: e("defer_provisioning") == "true",
+        timezone: e("timezone"),
+        username: e("username"),
+        password: e("password"),
+        password_hash: e("password_hash"),
+        hostname: e("hostname"),
+    };
+    let b = emit::Build {
+        kernel: e("kernel_choice"),
+        arch: e("iso_arch"),
+        settings_package: e("OMARCHY_SETTINGS_PACKAGE"),
+        runtime_package: e("OMARCHY_RUNTIME_PACKAGE"),
+    };
+    let t = match target {
+        "full_disk" => emit::Target::FullDisk { disk: e("disk"), size: n("disk_size") },
+        "free_space" => emit::Target::FreeSpace {
+            disk: e("disk"),
+            plan: emit::FreePlan {
+                needs_mklabel: e("needs_mklabel") == "true",
+                efi_start_b: n("EFI_START_B"),
+                efi_end_b: n("EFI_END_B"),
+                root_start_b: n("ROOT_START_B"),
+                root_end_b: n("ROOT_END_B"),
+            },
+        },
+        _ => { eprintln!("emit: full_disk or free_space"); exit(2) }
+    };
+    let conf = emit::user_configuration(&a, &b, &t).unwrap_or_else(|e| { eprintln!("emit: {e}"); exit(1) });
+    print!("User Configuration:\n{conf}\n\nUser Credentials:\n{}", emit::user_credentials(&a));
+    exit(0)
+}
+
 fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    if args.get(1).map(String::as_str) == Some("emit") {
+        emit_main(args.get(2).map(String::as_str).unwrap_or(""));
+    }
     let f = flags();
     let t = Catalog::load(&f["i18n"], &f["lang"]);
     let logo = match std::fs::read_to_string(&f["logo"]) {

@@ -1,0 +1,101 @@
+# Port notes: configurator prompt flow -> Rust
+
+Source of truth: omarchy-iso-quattro configs/airootfs/root/configurator (C),
+omarchy install/provisioning/setup-form.sh (SF), usr/share/omarchy-iso/i18n.sh.
+
+## Greeter (C 137-299)
+- choices: [t greeter.hint] (+ [t greeter.try] if -f $TRY_LAYER). selected style \e[0m, other \e[90m. centred by display width.
+- rows: content_h=logo_h+4+last, top=max(0,(rows-content_h)/2); logo_row=top+1 (1-based), tagline_row=top+logo_h+2, hint_row=top+logo_h+4.
+- logo fg 2 padded PADDING_LEFT=(cols-LOGO_WIDTH)/2. ttfx colorshift animation (green/brightgreen/cyan; kmscon: 9ece6a/7dcfff) — Rust: own colorshift or static.
+- ready marker ${OMARCHY_GREETER_READY_FILE:-/run/omarchy-iso/greeter-ready}: write /proc/uptime first field if absent, after first frame.
+- keys: Enter -> selected (0 install,1 try); Space -> try if offered; Down -> selected=last; Up -> 0. Other keys ignored. Resize -> redraw.
+- exit: clear screen, cursor shown. greeter_choice=install|try.
+
+## abort: say abort.default (or msg); blank; say t abort.retry ./.automated_script.sh; exit 1
+## step: measure, draw_screen(title) (logo + title), echo.  notice: spinner pulse with title for ${2:-2}s.
+
+## language_form (C 490-522)
+- skipped when preset_language set or locales.json unreadable.
+- screen: clear_logo; blank; say keyboard.intro; say fg8 keyboard.anotherOwner; blank; filter h10 header language.header over language_rows labels.
+- language_rows: all entries of locales.json; label=.name if code translated (ISO i18n dir has <code>.json AND i18n_translated) else .englishName; sort current language first, then label (^Í->I, ^Č->C) ascii_downcase.
+- Enter (non-empty) -> language=code. Ctrl+C -> confirm_prepare_for_another_owner -> yes: defer_provisioning=true, return. Esc / declined: loop.
+- then i18n_load language; set_form_language: FORM_LANGUAGE=lang if i18n_translated else en; KEYBOARD_DEFAULT = language-defaults.json[lang].keyboard // "English (US)"; TIMEZONE_FALLBACK = [lang].timezone // UTC.
+
+## keyboard_form (C 526-579)
+- preset_keyboard: row of layouts with that label; input_method default none; no prompt.
+- step keyboard.intro; if !i18n_translated(language): say fg8 "The installer stays in English. Omarchy will be in <language_label> once installed." + blank.
+- omarchy_prompt_keyboard: 0 -> done; Esc -> language_form, if deferred return, loop; Ctrl+C -> loop; else abort.
+- after: loadkeys (bash side); kmscon switch if xkb/face changed (bash side, exit 75 + resume).
+
+## owner confirm (C 609-616): clear_logo, blank, say owner.title, say fg8 owner.detail, blank, confirm owner.yes/owner.no prompt owner.prompt.
+
+## user_form / user_step (C 622-690)
+- step keyboard.intro; timezone = preset or prompt; username; password; hash openssl passwd -6; hostname generate.
+- any nonzero: Esc -> keyboard_form (deferred? return) loop; Ctrl+C -> abort (exit 1).
+- summary skipped if all three presets set.
+- region=$(cd $OMARCHY_ISO_SHARE && python -m orchestrator.region "$timezone") || global.
+- table rows (tab sep, gum table -p, indented PADDING_LEFT): summary.field/summary.value header; language (unless preset) language_label; keyboard (unless preset) keyboard_label||keyboard; timezone (unless preset); region (unless global); username; password '*'x len.
+- blank; confirm common.yes/common.change prompt summary.prompt; yes->break; no-> language_form (deferred? return), keyboard_form (deferred? return), loop.
+
+## setup-form.sh prompts (SF)
+- form text: catalogs [lang/cli.json (if code ok+readable), en/cli.json]; first catalog that has key wins; else key. %1..%n replaced.
+- keyboard: gum choose h10 --selected default header setupForm.keyboardHeader; labels only (cursor starts on default). Esc ->1, Ctrl+C->130.
+- username: gum input placeholder setupForm.usernamePlaceholder prompt setupForm.usernamePrompt (prompt fg #845DF9). Validate pattern -> reserved -> (taken: installer never) ; notices 1s: usernameReserved/usernameTaken/usernameInvalid. Loop.
+- password: input --password placeholder passwordPlaceholder prompt passwordPrompt; then confirmPlaceholder/confirmPrompt. ok if nonempty and equal; else notice passwordBlank (if empty) / passwordMismatch, 1s, loop from first.
+- Each input: Esc -> return 1, Ctrl+C -> 130 (user_step: Esc -> keyboard_form; 130 -> abort).
+- timezone: gum filter h10 header setupForm.timezoneHeader placeholder setupForm.timezonePlaceholder; zones from `timedatectl list-timezones`, guess moved first when member. empty -> UTC.
+- gum styles: confirm prompt fg6, selected fg0 bg2, unselected fg7 bg0. COLORTERM truecolor.
+
+## run_partition_decide (C 1045-1135) — free-space path; rc 0 = go, 1 = back to mode picker
+1. step bitlocker.checking(disk); bl=detect_bitlocker. If found: say fg1 bitlocker.found(bl); say bitlocker.hint; say bitlocker.suspend; blank; confirm common.back / bitlocker.quit prompt space.prompt; no -> abort(bitlocker.abort); return 1.
+2. step esp.checking(disk); win=detect_windows_esp; found: say esp.found(win); say esp.own; else say esp.new.
+3. step space.analyzing(disk); partprobe; settle_devices.
+4. pt=partition_table_type(disk). empty: size=lsblk -bdno SIZE; if >0: start=MiB, end=(size-MiB)/MiB*MiB, info="start end end-start", needs_mklabel=true. else info=largest_free_region.
+5. info empty -> not_enough_space 0 (returns 1).
+6. EFI_START=ceil(start,MiB); EFI_END=EFI_START+2GiB; ROOT_START=ceil(EFI_END+1,MiB); ROOT_END=floor(end,MiB).
+   ROOT_END<=ROOT_START -> not_enough_space FREE_SIZE. INSTALL_MAX=ROOT_END-EFI_START < 32GiB -> not_enough_space INSTALL_MAX.
+7. confirm_install(t freeSpace.title to_gb(INSTALL_MAX), t freeSpace.prompt disk) || return 1. kernel_choice=detect_kernel.
+
+## disk_form (C 1235-1275)
+- boot_source=findmnt -no SOURCE /run/archiso/bootmnt; exclude=get_root_disk(boot_source); disks=install_disk_candidates(exclude); none -> abort(disk.none).
+- exactly one -> disk=it, only_disk=true, no prompt. Else step disk.intro; options = get_disk_info(dev) each; gum choose header disk.header; Esc -> ask again; Ctrl+C -> abort. disk = first field.
+## open_partition_tool (unused by flow? check) step tool.title(disk); say tool.hint; fg8 tool.warning; fg8 tool.tip; confirm tool.open/common.back prompt tool.prompt(disk); yes -> cfdisk.
+## requires_full_disk_install: no pt type -> yes; else no largest_free_region -> yes.
+## install_mode_form: free_space offered iff /sys/firmware/efi && !full_disk_only; other_disk offered iff !only_disk. choices from install_mode_choices(free, other) labelled mode.fullDisk/mode.freeSpace/mode.otherDisk. single -> no prompt (asked=false). else step mode.intro; choose header mode.header(disk).
+## confirm_disk_overwrite: if !only_disk: python3 shared-esp.py disk -> out "part\tsystems" -> warn sharedEsp.found(part,systems)+sharedEsp.consequence; probe failure -> sharedEsp.unreadable(disk)+consequence. confirm_install(overwrite.warning, overwrite.prompt(get_disk_info disk), with-firmware-notice, warn_h, warn_d).
+## select_installation loop:
+- full_disk_only=requires_full_disk_install. if so mode=full_disk asked=false else install_mode_form; Esc -> other_disk; Ctrl+C -> abort.
+- full_disk: confirm ok -> target full_disk; declined && !asked: only_disk -> abort, else disk_form. (declined && asked -> loop to mode picker)
+- free_space: run_partition_decide ok -> target free_space.
+- other_disk: disk_form.
+
+## main flow (C 1426-1527)
+- defaults: defer=false target=full_disk only_disk=false oem=false. `--oem` needs /usr/share/omarchy-iso/oem-install (else "OEM install requires an OEM ISO" stderr, exit 1); oem=defer=true.
+- resume: kmscon_take_answers -> eval; i18n_load language; set_form_language.
+- no resume_stage: (not kmscon) wait_for_stable_terminal; i18n_console_font $(tty); i18n_load language; !oem: greeter (try -> start_try; greeter again) ; language_form. then !defer -> keyboard_form.
+- !defer -> user_step.
+- defer: keyboard=us im=none xkb="" username=password=password_hash="" hostname=omarchy timezone=${preset_timezone:-UTC}.
+  oem: disk=$(python3 oem-disk.py)||exit 1; clear_logo; say "OEM install: preparing $disk for another owner"; stage fw.
+  else: disk_form; stage fw; until confirm_disk_overwrite: only_disk && abort; disk_form.
+  target=full_disk.
+- else: disk_form; stage fw; select_installation.
+- `dry` arg ($1): clear. write_user_files. free_space: write_free_space_config "$@"; dry -> print_dry_run_files; exit 0. full disk JSON follows.
+## stage_qualcomm_firmware (C 803-856): disk-independent, needs qcom-firmware-extract + devicetree; fills firmware_notice_lines (first line fg1, rest plain, then blank) shown by confirm_install with-firmware-notice.
+
+## ARCHITECTURE DECISION
+Rust binary owns every screen + writes both JSON files. Bash keeps a thin driver:
+- runs firmware staging in background before launching Rust, writing notice lines to a file (Rust waits for it at the overwrite confirm),
+- try mode: Rust exits 10 -> bash start_try -> relaunch,
+- kmscon: Rust writes answers (shell assignments) + exits 75 -> bash kmscon_save_answers/relaunch; resume passes answers file back,
+- OEM disk pick stays python oem-disk.py (Rust runs it).
+Rust shells out for probes only (lsblk, parted, findmnt, blkid, python3 shared-esp.py, openssl, timedatectl, curl, loadkeys).
+
+## Step 1 done: the JSON (src/emit.rs)
+- templates/{full_disk.json,free_space.json,disk_encryption}.in are the configurator's heredoc
+  bodies cut out with awk; `emit::expand` does bash's unquoted-heredoc expansion ($x, ${x:-d}).
+  No hand-written JSON, so the key order and spacing cannot drift.
+- `jq_rsa` = `echo -n "$s" | jq -Rsa` incl. echo eating a lone -n/-e/-E option word.
+- `omarchy-wizard-rs emit full_disk|free_space` prints the dry-run block from env vars.
+- tests/emit-vs-bash.sh cuts write_user_files, write_free_space_config and the full-disk tail
+  live out of the configurator and diffs: 14/14 identical (plain, deferred, aarch64, korean IM,
+  odd size, hostile/empty/-n/-neE passwords).
