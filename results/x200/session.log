@@ -1,0 +1,112 @@
+12:58:07.185 start r=$(./omarchy-wizard-rs -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k100-load-rs1-1 rc=$? $r" >> result.txt
+12:58:25.046 end rc=0 r=$(./omarchy-wizard-rs -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k100-load-rs1-1 rc=$? $r" >> result.txt
+12:58:26.659 start r=$(./omarchy-wizard-proto -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k100-load-go1-1 rc=$? $r" >> result.txt
+12:58:44.263 end rc=0 r=$(./omarchy-wizard-proto -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k100-load-go1-1 rc=$? $r" >> result.txt
+12:58:45.874 start r=$(./omarchy-wizard-rs -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k100-load-rs2-1 rc=$? $r" >> result.txt
+12:59:03.443 end rc=0 r=$(./omarchy-wizard-rs -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k100-load-rs2-1 rc=$? $r" >> result.txt
+12:59:05.060 start r=$(./omarchy-wizard-proto -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k100-load-go2-1 rc=$? $r" >> result.txt
+12:59:22.632 end rc=0 r=$(./omarchy-wizard-proto -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k100-load-go2-1 rc=$? $r" >> result.txt
+12:59:24.238 start r=$(./omarchy-wizard-rs -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k100-load-rs3-1 rc=$? $r" >> result.txt
+12:59:41.807 end rc=0 r=$(./omarchy-wizard-rs -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k100-load-rs3-1 rc=$? $r" >> result.txt
+12:59:43.425 start r=$(./omarchy-wizard-proto -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k100-load-go3-1 rc=$? $r" >> result.txt
+13:00:01.004 end rc=0 r=$(./omarchy-wizard-proto -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k100-load-go3-1 rc=$? $r" >> result.txt
+13:00:02.609 start r=$(./omarchy-wizard-rs -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k100-load-rs4-1 rc=$? $r" >> result.txt
+13:00:20.212 end rc=0 r=$(./omarchy-wizard-rs -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k100-load-rs4-1 rc=$? $r" >> result.txt
+13:00:21.830 start r=$(./omarchy-wizard-proto -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k100-load-go4-1 rc=$? $r" >> result.txt
+13:00:39.431 end rc=0 r=$(./omarchy-wizard-proto -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k100-load-go4-1 rc=$? $r" >> result.txt
+13:00:41.034 start r=$(./omarchy-wizard-rs -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k100-load-rs5-1 rc=$? $r" >> result.txt
+13:00:58.612 end rc=0 r=$(./omarchy-wizard-rs -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k100-load-rs5-1 rc=$? $r" >> result.txt
+13:01:00.230 start r=$(./omarchy-wizard-proto -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k100-load-go5-1 rc=$? $r" >> result.txt
+13:01:17.828 end rc=0 r=$(./omarchy-wizard-proto -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k100-load-go5-1 rc=$? $r" >> result.txt
+13:01:19.431 start r=$(./omarchy-wizard-rs -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k100-load-rs6-1 rc=$? $r" >> result.txt
+13:01:37.008 end rc=0 r=$(./omarchy-wizard-rs -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k100-load-rs6-1 rc=$? $r" >> result.txt
+13:01:38.627 start r=$(./omarchy-wizard-proto -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k100-load-go6-1 rc=$? $r" >> result.txt
+13:01:56.219 end rc=0 r=$(./omarchy-wizard-proto -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k100-load-go6-1 rc=$? $r" >> result.txt
+13:01:57.819 start r=$(./omarchy-wizard-rs -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k100-load-rs7-1 rc=$? $r" >> result.txt
+13:02:15.402 end rc=0 r=$(./omarchy-wizard-rs -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k100-load-rs7-1 rc=$? $r" >> result.txt
+13:02:17.023 start r=$(./omarchy-wizard-proto -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k100-load-go7-1 rc=$? $r" >> result.txt
+13:02:34.606 end rc=0 r=$(./omarchy-wizard-proto -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k100-load-go7-1 rc=$? $r" >> result.txt
+13:02:42.387 start r=$(./omarchy-wizard-rs -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k1013-load-rs1-1 rc=$? $r" >> result.txt
+13:02:59.946 end rc=0 r=$(./omarchy-wizard-rs -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k1013-load-rs1-1 rc=$? $r" >> result.txt
+13:03:01.562 start r=$(./omarchy-wizard-proto -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k1013-load-go1-1 rc=$? $r" >> result.txt
+13:03:19.139 end rc=0 r=$(./omarchy-wizard-proto -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k1013-load-go1-1 rc=$? $r" >> result.txt
+13:03:20.742 start r=$(./omarchy-wizard-rs -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k1013-load-rs2-1 rc=$? $r" >> result.txt
+13:03:38.318 end rc=0 r=$(./omarchy-wizard-rs -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k1013-load-rs2-1 rc=$? $r" >> result.txt
+13:03:39.937 start r=$(./omarchy-wizard-proto -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k1013-load-go2-1 rc=$? $r" >> result.txt
+13:03:57.530 end rc=0 r=$(./omarchy-wizard-proto -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k1013-load-go2-1 rc=$? $r" >> result.txt
+13:03:59.134 start r=$(./omarchy-wizard-rs -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k1013-load-rs3-1 rc=$? $r" >> result.txt
+13:04:16.699 end rc=0 r=$(./omarchy-wizard-rs -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k1013-load-rs3-1 rc=$? $r" >> result.txt
+13:04:18.318 start r=$(./omarchy-wizard-proto -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k1013-load-go3-1 rc=$? $r" >> result.txt
+13:04:35.900 end rc=0 r=$(./omarchy-wizard-proto -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k1013-load-go3-1 rc=$? $r" >> result.txt
+13:04:37.504 start r=$(./omarchy-wizard-rs -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k1013-load-rs4-1 rc=$? $r" >> result.txt
+13:04:55.092 end rc=0 r=$(./omarchy-wizard-rs -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k1013-load-rs4-1 rc=$? $r" >> result.txt
+13:04:56.710 start r=$(./omarchy-wizard-proto -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k1013-load-go4-1 rc=$? $r" >> result.txt
+13:05:14.294 end rc=0 r=$(./omarchy-wizard-proto -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k1013-load-go4-1 rc=$? $r" >> result.txt
+13:05:15.900 start r=$(./omarchy-wizard-rs -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k1013-load-rs5-1 rc=$? $r" >> result.txt
+13:05:33.477 end rc=0 r=$(./omarchy-wizard-rs -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k1013-load-rs5-1 rc=$? $r" >> result.txt
+13:05:35.094 start r=$(./omarchy-wizard-proto -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k1013-load-go5-1 rc=$? $r" >> result.txt
+13:05:52.684 end rc=0 r=$(./omarchy-wizard-proto -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k1013-load-go5-1 rc=$? $r" >> result.txt
+13:05:54.291 start r=$(./omarchy-wizard-rs -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k1013-load-rs6-1 rc=$? $r" >> result.txt
+13:06:11.875 end rc=0 r=$(./omarchy-wizard-rs -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k1013-load-rs6-1 rc=$? $r" >> result.txt
+13:06:13.494 start r=$(./omarchy-wizard-proto -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k1013-load-go6-1 rc=$? $r" >> result.txt
+13:06:31.057 end rc=0 r=$(./omarchy-wizard-proto -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k1013-load-go6-1 rc=$? $r" >> result.txt
+13:06:32.662 start r=$(./omarchy-wizard-rs -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k1013-load-rs7-1 rc=$? $r" >> result.txt
+13:06:50.236 end rc=0 r=$(./omarchy-wizard-rs -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k1013-load-rs7-1 rc=$? $r" >> result.txt
+13:06:51.853 start r=$(./omarchy-wizard-proto -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k1013-load-go7-1 rc=$? $r" >> result.txt
+13:07:09.426 end rc=0 r=$(./omarchy-wizard-proto -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k1013-load-go7-1 rc=$? $r" >> result.txt
+13:07:31.714 start r=$(./omarchy-wizard-rs -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k1013-idle-rs1-1 rc=$? $r" >> result.txt
+13:07:49.225 end rc=0 r=$(./omarchy-wizard-rs -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k1013-idle-rs1-1 rc=$? $r" >> result.txt
+13:07:50.846 start r=$(./omarchy-wizard-proto -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k1013-idle-go1-1 rc=$? $r" >> result.txt
+13:08:08.361 end rc=0 r=$(./omarchy-wizard-proto -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k1013-idle-go1-1 rc=$? $r" >> result.txt
+13:08:09.964 start r=$(./omarchy-wizard-rs -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k1013-idle-rs2-1 rc=$? $r" >> result.txt
+13:08:27.465 end rc=0 r=$(./omarchy-wizard-rs -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k1013-idle-rs2-1 rc=$? $r" >> result.txt
+13:08:29.082 start r=$(./omarchy-wizard-proto -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k1013-idle-go2-1 rc=$? $r" >> result.txt
+13:08:46.577 end rc=0 r=$(./omarchy-wizard-proto -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k1013-idle-go2-1 rc=$? $r" >> result.txt
+13:08:48.178 start r=$(./omarchy-wizard-rs -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k1013-idle-rs3-1 rc=$? $r" >> result.txt
+13:09:05.681 end rc=0 r=$(./omarchy-wizard-rs -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k1013-idle-rs3-1 rc=$? $r" >> result.txt
+13:09:07.302 start r=$(./omarchy-wizard-proto -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k1013-idle-go3-1 rc=$? $r" >> result.txt
+13:09:24.806 end rc=0 r=$(./omarchy-wizard-proto -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k1013-idle-go3-1 rc=$? $r" >> result.txt
+13:09:26.415 start r=$(./omarchy-wizard-rs -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k1013-idle-rs4-1 rc=$? $r" >> result.txt
+13:09:43.929 end rc=0 r=$(./omarchy-wizard-rs -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k1013-idle-rs4-1 rc=$? $r" >> result.txt
+13:09:45.550 start r=$(./omarchy-wizard-proto -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k1013-idle-go4-1 rc=$? $r" >> result.txt
+13:10:03.080 end rc=0 r=$(./omarchy-wizard-proto -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k1013-idle-go4-1 rc=$? $r" >> result.txt
+13:10:04.684 start r=$(./omarchy-wizard-rs -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k1013-idle-rs5-1 rc=$? $r" >> result.txt
+13:10:22.195 end rc=0 r=$(./omarchy-wizard-rs -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k1013-idle-rs5-1 rc=$? $r" >> result.txt
+13:10:23.809 start r=$(./omarchy-wizard-proto -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k1013-idle-go5-1 rc=$? $r" >> result.txt
+13:10:41.323 end rc=0 r=$(./omarchy-wizard-proto -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k1013-idle-go5-1 rc=$? $r" >> result.txt
+13:10:42.937 start r=$(./omarchy-wizard-rs -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k1013-idle-rs6-1 rc=$? $r" >> result.txt
+13:11:00.441 end rc=0 r=$(./omarchy-wizard-rs -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k1013-idle-rs6-1 rc=$? $r" >> result.txt
+13:11:02.060 start r=$(./omarchy-wizard-proto -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k1013-idle-go6-1 rc=$? $r" >> result.txt
+13:11:19.556 end rc=0 r=$(./omarchy-wizard-proto -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k1013-idle-go6-1 rc=$? $r" >> result.txt
+13:11:21.162 start r=$(./omarchy-wizard-rs -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k1013-idle-rs7-1 rc=$? $r" >> result.txt
+13:11:38.668 end rc=0 r=$(./omarchy-wizard-rs -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k1013-idle-rs7-1 rc=$? $r" >> result.txt
+13:11:40.285 start r=$(./omarchy-wizard-proto -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k1013-idle-go7-1 rc=$? $r" >> result.txt
+13:11:57.811 end rc=0 r=$(./omarchy-wizard-proto -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k1013-idle-go7-1 rc=$? $r" >> result.txt
+13:12:05.570 start r=$(./omarchy-wizard-rs -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k100-idle-rs1-1 rc=$? $r" >> result.txt
+13:12:23.090 end rc=0 r=$(./omarchy-wizard-rs -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k100-idle-rs1-1 rc=$? $r" >> result.txt
+13:12:24.704 start r=$(./omarchy-wizard-proto -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k100-idle-go1-1 rc=$? $r" >> result.txt
+13:12:42.234 end rc=0 r=$(./omarchy-wizard-proto -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k100-idle-go1-1 rc=$? $r" >> result.txt
+13:12:43.837 start r=$(./omarchy-wizard-rs -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k100-idle-rs2-1 rc=$? $r" >> result.txt
+13:13:01.318 end rc=0 r=$(./omarchy-wizard-rs -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k100-idle-rs2-1 rc=$? $r" >> result.txt
+13:13:02.939 start r=$(./omarchy-wizard-proto -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k100-idle-go2-1 rc=$? $r" >> result.txt
+13:13:20.526 end rc=0 r=$(./omarchy-wizard-proto -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k100-idle-go2-1 rc=$? $r" >> result.txt
+13:13:22.129 start r=$(./omarchy-wizard-rs -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k100-idle-rs3-1 rc=$? $r" >> result.txt
+13:13:39.644 end rc=0 r=$(./omarchy-wizard-rs -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k100-idle-rs3-1 rc=$? $r" >> result.txt
+13:13:41.259 start r=$(./omarchy-wizard-proto -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k100-idle-go3-1 rc=$? $r" >> result.txt
+13:13:58.768 end rc=0 r=$(./omarchy-wizard-proto -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k100-idle-go3-1 rc=$? $r" >> result.txt
+13:14:00.376 start r=$(./omarchy-wizard-rs -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k100-idle-rs4-1 rc=$? $r" >> result.txt
+13:14:17.888 end rc=0 r=$(./omarchy-wizard-rs -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k100-idle-rs4-1 rc=$? $r" >> result.txt
+13:14:19.500 start r=$(./omarchy-wizard-proto -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k100-idle-go4-1 rc=$? $r" >> result.txt
+13:14:37.022 end rc=0 r=$(./omarchy-wizard-proto -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k100-idle-go4-1 rc=$? $r" >> result.txt
+13:14:38.629 start r=$(./omarchy-wizard-rs -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k100-idle-rs5-1 rc=$? $r" >> result.txt
+13:14:56.128 end rc=0 r=$(./omarchy-wizard-rs -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k100-idle-rs5-1 rc=$? $r" >> result.txt
+13:14:57.750 start r=$(./omarchy-wizard-proto -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k100-idle-go5-1 rc=$? $r" >> result.txt
+13:15:15.270 end rc=0 r=$(./omarchy-wizard-proto -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k100-idle-go5-1 rc=$? $r" >> result.txt
+13:15:16.883 start r=$(./omarchy-wizard-rs -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k100-idle-rs6-1 rc=$? $r" >> result.txt
+13:15:34.365 end rc=0 r=$(./omarchy-wizard-rs -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k100-idle-rs6-1 rc=$? $r" >> result.txt
+13:15:35.983 start r=$(./omarchy-wizard-proto -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k100-idle-go6-1 rc=$? $r" >> result.txt
+13:15:53.502 end rc=0 r=$(./omarchy-wizard-proto -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k100-idle-go6-1 rc=$? $r" >> result.txt
+13:15:55.104 start r=$(./omarchy-wizard-rs -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k100-idle-rs7-1 rc=$? $r" >> result.txt
+13:16:12.591 end rc=0 r=$(./omarchy-wizard-rs -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k100-idle-rs7-1 rc=$? $r" >> result.txt
+13:16:14.207 start r=$(./omarchy-wizard-proto -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k100-idle-go7-1 rc=$? $r" >> result.txt
+13:16:31.731 end rc=0 r=$(./omarchy-wizard-proto -i18n ./i18n -lsblk fixtures/two.json -uefi yes -free yes); echo "k100-idle-go7-1 rc=$? $r" >> result.txt

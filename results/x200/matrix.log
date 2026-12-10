@@ -1,0 +1,14 @@
+12:57:44 kmscon 10.1.0 up: 6369 kmscon --vt=/dev/tty3 --oneshot --no-reset-env --no-iss vt=3
+load on: 0 sha256sum, nice 
+12:58:07 begin k100-load sha256sum=2 nice=19 loadavg=2.04 pageflip-failed-total=0
+13:02:36 end k100-load loadavg=4.27 pageflip-failed-total=0
+13:02:42 kmscon 10.1.3 up: 11083 /opt/kmscon-1013/bin/kmscon --vt=/dev/tty3 --oneshot - vt=3
+13:02:42 begin k1013-load sha256sum=2 nice=19 loadavg=4.00 pageflip-failed-total=0
+13:07:11 end k1013-load loadavg=3.35 pageflip-failed-total=24
+load off: 0 sha256sum left
+13:07:31 begin k1013-idle sha256sum=0 nice= loadavg=2.27 pageflip-failed-total=24
+13:11:59 end k1013-idle loadavg=0.49 pageflip-failed-total=26
+13:12:05 kmscon 10.1.0 up: 19686 kmscon --vt=/dev/tty3 --oneshot --no-reset-env --no-is vt=3
+13:12:05 begin k100-idle sha256sum=0 nice= loadavg=0.77 pageflip-failed-total=26
+13:16:33 end k100-idle loadavg=0.40 pageflip-failed-total=26
+13:16:34 done
