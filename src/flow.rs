@@ -15,7 +15,7 @@
 use crate::form::{self, UserErr};
 use crate::i18n::{self, Form, Iso, Locale};
 use crate::ui::{self, Choose, Confirm, Filter, Greeter, Input, Ui, R};
-use crate::{open_term, Catalog, Term, Wizard};
+use crate::{open_term, Term, Wizard};
 use ratatui::crossterm::{cursor, execute, terminal, terminal::LeaveAlternateScreen};
 use ratatui::style::Color;
 use std::collections::HashMap;
@@ -638,7 +638,7 @@ pub fn main() -> ! {
     });
     let exclude = if s.f["lsblk"].is_empty() { crate::boot_disk(&devs) } else { String::new() };
     let disks = crate::candidates(&devs, &exclude);
-    let t = Catalog::load(&s.f["i18n"], &s.iso.code);
+    let t = s.iso.clone();
     if disks.is_empty() {
         leave(ui.term);
         eprintln!("{}", t.t("disk.none", &[]));

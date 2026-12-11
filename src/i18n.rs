@@ -33,7 +33,6 @@ fn kmscon_on() -> bool {
 #[derive(Clone)]
 pub struct Iso {
     pub dir: String,
-    pub code: String,
     map: HashMap<String, String>,
 }
 
@@ -65,13 +64,17 @@ impl Iso {
 
     /// i18n_load
     pub fn load(dir: &str, code: &str) -> Iso {
-        let code = if Self::translated(dir, code) { code } else { "en" };
+        Self::read(dir, if Self::translated(dir, code) { code } else { "en" })
+    }
+
+    /// en.json overlaid with `code`.json, whether or not the console can draw it.
+    pub fn read(dir: &str, code: &str) -> Iso {
         let mut map = HashMap::new();
         flat_strings(&format!("{dir}/en.json"), &mut map);
         if code != "en" {
             flat_strings(&format!("{dir}/{code}.json"), &mut map);
         }
-        Iso { dir: dir.into(), code: code.into(), map }
+        Iso { dir: dir.into(), map }
     }
 
     pub fn t(&self, key: &str, args: &[&str]) -> String {

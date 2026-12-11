@@ -15,6 +15,7 @@ mod i18n;
 mod ui;
 mod flow;
 
+use i18n::Iso;
 use ui::{Ui, R};
 
 use std::collections::HashMap;
@@ -29,38 +30,6 @@ use ratatui::prelude::{CrosstermBackend, Terminal};
 use ratatui::style::Color;
 use serde_json::Value;
 use unicode_width::UnicodeWidthStr;
-
-// ---------------------------------------------------------------- i18n
-
-struct Catalog(HashMap<String, String>);
-
-impl Catalog {
-    fn load(dir: &str, code: &str) -> Catalog {
-        let mut m = HashMap::new();
-        for f in [format!("{dir}/en.json"), format!("{dir}/{code}.json")] {
-            if let Ok(Value::Object(o)) = std::fs::read(&f)
-                .map_err(|_| ())
-                .and_then(|b| serde_json::from_slice::<Value>(&b).map_err(|_| ()))
-            {
-                for (k, v) in o {
-                    if let Value::String(s) = v {
-                        m.insert(k, s);
-                    }
-                }
-            }
-        }
-        Catalog(m)
-    }
-
-    /// i18n.sh's t: the key itself when missing, %1.. filled from args.
-    fn t(&self, k: &str, args: &[&str]) -> String {
-        let mut s = self.0.get(k).cloned().unwrap_or_else(|| k.to_string());
-        for (i, a) in args.iter().enumerate() {
-            s = s.replace(&format!("%{}", i + 1), a);
-        }
-        s
-    }
-}
 
 // ---------------------------------------------------------------- disks
 
@@ -328,7 +297,7 @@ enum Widget {
 }
 
 struct Wizard {
-    t: Catalog,
+    t: Iso,
     uefi: String,
     free: String,
     disks: Vec<Dev>,
@@ -376,7 +345,7 @@ fn truncate(s: &str, w: usize) -> String {
 }
 
 impl Wizard {
-    fn new(t: Catalog, uefi: String, free: String, disks: Vec<Dev>) -> Wizard {
+    fn new(t: Iso, uefi: String, free: String, disks: Vec<Dev>) -> Wizard {
         Wizard {
             t,
             uefi,
@@ -612,7 +581,7 @@ fn main() {
         flow::main();
     }
     let f = flags();
-    let t = Catalog::load(&f["i18n"], &f["lang"]);
+    let t = Iso::read(&f["i18n"], &f["lang"]);
     let logo = match std::fs::read_to_string(&f["logo"]) {
         Ok(s) => s.trim_end_matches('\n').split('\n').map(String::from).collect::<Vec<_>>(),
         Err(e) => {
