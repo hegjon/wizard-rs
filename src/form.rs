@@ -25,7 +25,12 @@ pub fn layouts() -> Vec<Layout> {
             let mut f = l.split('|');
             let mut next = || f.next().unwrap_or("").to_string();
             let (label, keymap, im, xkb) = (next(), next(), next(), next());
-            Layout { label, keymap, im: if im.is_empty() { "none".into() } else { im }, xkb }
+            Layout {
+                label,
+                keymap,
+                im: if im.is_empty() { "none".into() } else { im },
+                xkb,
+            }
         })
         .collect()
 }
@@ -34,11 +39,39 @@ pub const DEFAULT_KEYBOARD: &str = "English (US)";
 pub const HOSTNAME_DEFAULT: &str = "omarchy";
 
 const RESERVED: &[&str] = &[
-    "root", "bin", "daemon", "mail", "ftp", "http", "nobody", "dbus", "systemd-coredump",
-    "systemd-network", "systemd-oom", "systemd-journal-remote", "systemd-resolve",
-    "systemd-timesync", "tss", "uuidd", "alpm", "git", "avahi", "cups", "cups-browsed", "lp",
-    "_talkd", "polkitd", "rtkit", "qemu", "brltty", "gluster", "rpc", "libvirt-qemu", "pcscd",
-    "nvidia-persistenced", "sddm",
+    "root",
+    "bin",
+    "daemon",
+    "mail",
+    "ftp",
+    "http",
+    "nobody",
+    "dbus",
+    "systemd-coredump",
+    "systemd-network",
+    "systemd-oom",
+    "systemd-journal-remote",
+    "systemd-resolve",
+    "systemd-timesync",
+    "tss",
+    "uuidd",
+    "alpm",
+    "git",
+    "avahi",
+    "cups",
+    "cups-browsed",
+    "lp",
+    "_talkd",
+    "polkitd",
+    "rtkit",
+    "qemu",
+    "brltty",
+    "gluster",
+    "rpc",
+    "libvirt-qemu",
+    "pcscd",
+    "nvidia-persistenced",
+    "sddm",
 ];
 
 #[derive(Debug, PartialEq)]
@@ -53,7 +86,9 @@ pub fn check_username(u: &str) -> Result<(), UserErr> {
     let b = core.as_bytes();
     let ok = !b.is_empty()
         && (b[0].is_ascii_lowercase() || b[0] == b'_')
-        && b[1..].iter().all(|&c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_' || c == b'-');
+        && b[1..]
+            .iter()
+            .all(|&c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_' || c == b'-');
     if !ok {
         Err(UserErr::Invalid)
     } else if RESERVED.contains(&u) {
@@ -98,14 +133,20 @@ fn head(s: &str, n: usize) -> String {
 }
 
 fn read(p: &str) -> Option<String> {
-    std::fs::read_to_string(p).ok().map(|s| s.trim_end_matches('\n').to_string())
+    std::fs::read_to_string(p)
+        .ok()
+        .map(|s| s.trim_end_matches('\n').to_string())
 }
 
 /// omarchy_hardware_name
 pub fn hardware_name(dmi: &str, tree: &str) -> String {
     let (mut vendor, mut model) = (String::new(), String::new());
     if let Some(v) = read(&format!("{dmi}/sys_vendor")) {
-        let f = if v.to_lowercase() == "lenovo" { "product_version" } else { "product_name" };
+        let f = if v.to_lowercase() == "lenovo" {
+            "product_version"
+        } else {
+            "product_name"
+        };
         model = read(&format!("{dmi}/{f}")).unwrap_or_default();
         vendor = v;
     } else if let Ok(b) = std::fs::read(tree) {
@@ -114,15 +155,25 @@ pub fn hardware_name(dmi: &str, tree: &str) -> String {
         model = m[vendor.len()..].to_string();
     }
     let all = format!("{} {}", vendor.to_lowercase(), model.to_lowercase());
-    if ["qemu", "virtualbox", "vmware", "virtual machine", "kvm", "parallels", "bochs"]
-        .iter()
-        .any(|k| all.contains(k))
+    if [
+        "qemu",
+        "virtualbox",
+        "vmware",
+        "virtual machine",
+        "kvm",
+        "parallels",
+        "bochs",
+    ]
+    .iter()
+    .any(|k| all.contains(k))
         || all.starts_with("xen ")
     {
         return "vm".into();
     }
     let junk = |s: &str| {
-        ["to be filled", "default string", "not applicable"].iter().any(|k| s.contains(k))
+        ["to be filled", "default string", "not applicable"]
+            .iter()
+            .any(|k| s.contains(k))
     };
     let vl = vendor.to_lowercase();
     if junk(&vl) || vl.contains("system manufacturer") {
@@ -153,15 +204,27 @@ pub fn hardware_name(dmi: &str, tree: &str) -> String {
     if words.first().is_some_and(|w| *w == maker || *w == first) {
         words.remove(0);
     }
-    let model = format!("{}{}", words.first().unwrap_or(&""), words.get(1).unwrap_or(&""));
+    let model = format!(
+        "{}{}",
+        words.first().unwrap_or(&""),
+        words.get(1).unwrap_or(&"")
+    );
     format!("{} {}", head(&maker, 12), head(&model, 16))
 }
 
 /// omarchy_generate_hostname
 pub fn generate_hostname(username: &str, hardware: &str) -> String {
-    let hw = if hardware.trim().is_empty() { HOSTNAME_DEFAULT } else { hardware };
+    let hw = if hardware.trim().is_empty() {
+        HOSTNAME_DEFAULT
+    } else {
+        hardware
+    };
     let h = slug(&format!("{} {hw}", head(username, 30)));
-    if hostname_ok(&h) { h } else { HOSTNAME_DEFAULT.into() }
+    if hostname_ok(&h) {
+        h
+    } else {
+        HOSTNAME_DEFAULT.into()
+    }
 }
 
 /// `timedatectl list-timezones`
@@ -170,7 +233,12 @@ pub fn zones() -> Vec<String> {
         .arg("list-timezones")
         .output()
         .ok()
-        .map(|o| String::from_utf8_lossy(&o.stdout).lines().map(str::to_string).collect())
+        .map(|o| {
+            String::from_utf8_lossy(&o.stdout)
+                .lines()
+                .map(str::to_string)
+                .collect()
+        })
         .unwrap_or_default()
 }
 
@@ -186,7 +254,11 @@ pub fn guess_timezone(preset: Option<&str>, fallback: Option<&str>) -> Option<St
         .ok()
         .filter(|o| o.status.success())
         .and_then(|o| serde_json::from_slice::<serde_json::Value>(&o.stdout).ok())
-        .and_then(|v| v.get("timezone").and_then(|t| t.as_str()).map(str::to_string))
+        .and_then(|v| {
+            v.get("timezone")
+                .and_then(|t| t.as_str())
+                .map(str::to_string)
+        })
         .filter(|t| !t.is_empty());
     geo.or_else(|| fallback.filter(|f| !f.is_empty()).map(str::to_string))
 }
@@ -210,13 +282,28 @@ mod tests {
     fn keyboard_list() {
         let l = layouts();
         assert!(l.len() >= 50, "{}", l.len());
-        assert_eq!(l[0], Layout { label: "English (US)".into(), keymap: "us".into(), im: "none".into(), xkb: "".into() });
+        assert_eq!(
+            l[0],
+            Layout {
+                label: "English (US)".into(),
+                keymap: "us".into(),
+                im: "none".into(),
+                xkb: "".into()
+            }
+        );
         assert!(l.iter().any(|r| r.keymap == "jp106" && r.im == "mozc"));
         assert!(l.iter().any(|r| r.im == "hangul" && r.xkb == "kr:kr104"));
         assert!(l.iter().any(|r| r.xkb == "la" && r.im == "none"));
         for r in &l {
-            assert!(["none", "mozc", "hangul", "pinyin", "chewing", "cangjie5"].contains(&r.im.as_str()), "{r:?}");
-            assert!(["", "kr", "kr:kr104", "la"].contains(&r.xkb.as_str()), "{r:?}");
+            assert!(
+                ["none", "mozc", "hangul", "pinyin", "chewing", "cangjie5"]
+                    .contains(&r.im.as_str()),
+                "{r:?}"
+            );
+            assert!(
+                ["", "kr", "kr:kr104", "la"].contains(&r.xkb.as_str()),
+                "{r:?}"
+            );
             assert!(!r.keymap.is_empty() && !r.label.contains('\''), "{r:?}");
         }
     }
@@ -236,7 +323,10 @@ mod tests {
     #[test]
     fn hostnames() {
         assert_eq!(slug("  Jonny's  ThinkPad (X1) "), "jonny-s-thinkpad-x1");
-        assert_eq!(generate_hostname("jonny", "lenovo thinkpadx200"), "jonny-lenovo-thinkpadx200");
+        assert_eq!(
+            generate_hostname("jonny", "lenovo thinkpadx200"),
+            "jonny-lenovo-thinkpadx200"
+        );
         assert_eq!(generate_hostname("jonny", "  "), "jonny-omarchy");
         assert_eq!(generate_hostname("___", " "), "omarchy");
         assert!(hostname_ok("a") && !hostname_ok("-a") && !hostname_ok(&"a".repeat(64)));

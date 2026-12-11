@@ -18,8 +18,8 @@ use crate::ui::{self, Choose, Confirm, Filter, Greeter, Input, Ui, R};
 use crate::{emit, leave, open_term, Term, Wizard};
 use ratatui::style::Color;
 use std::collections::HashMap;
-use std::ops::{Deref, DerefMut};
 use std::io::Write;
+use std::ops::{Deref, DerefMut};
 use std::process::{exit, Command, Stdio};
 
 pub const KMSCON_SWITCH: i32 = 75;
@@ -30,12 +30,18 @@ fn env(k: &str) -> String {
 }
 
 fn env_or(k: &str, d: &str) -> String {
-    std::env::var(k).ok().filter(|v| !v.is_empty()).unwrap_or_else(|| d.into())
+    std::env::var(k)
+        .ok()
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| d.into())
 }
 
 /// bash's `printf %q`, close enough for eval: single quotes unless plainly safe.
 pub fn shq(s: &str) -> String {
-    if !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || "_-./:+@,".contains(c)) {
+    if !s.is_empty()
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || "_-./:+@,".contains(c))
+    {
         return s.into();
     }
     format!("'{}'", s.replace('\'', r"'\''"))
@@ -53,12 +59,27 @@ pub fn kmscon_face(lang: &str) -> &'static str {
 
 /// omarchy_keymap_xkb, from the shell library itself so the extras table stays single-sourced.
 fn keymap_xkb(keymap: &str) -> String {
-    let lib = [env("KMSCON_LIB"), "/usr/share/omarchy-iso/kmscon.sh".into(), format!("{}/install/provisioning/kmscon.sh", env_or("OMARCHY_PATH", "/usr/share/omarchy"))]
-        .into_iter()
-        .find(|p| !p.is_empty() && std::path::Path::new(p).is_file());
-    let Some(lib) = lib else { return "us - - -".into() };
+    let lib = [
+        env("KMSCON_LIB"),
+        "/usr/share/omarchy-iso/kmscon.sh".into(),
+        format!(
+            "{}/install/provisioning/kmscon.sh",
+            env_or("OMARCHY_PATH", "/usr/share/omarchy")
+        ),
+    ]
+    .into_iter()
+    .find(|p| !p.is_empty() && std::path::Path::new(p).is_file());
+    let Some(lib) = lib else {
+        return "us - - -".into();
+    };
     Command::new("bash")
-        .args(["-c", r#"source "$1" && omarchy_keymap_xkb "$2""#, "_", &lib, keymap])
+        .args([
+            "-c",
+            r#"source "$1" && omarchy_keymap_xkb "$2""#,
+            "_",
+            &lib,
+            keymap,
+        ])
         .stderr(Stdio::null())
         .output()
         .ok()
@@ -97,16 +118,30 @@ fn region(share: &str, tz: &str) -> String {
 }
 
 fn preset_file(path: &str) -> HashMap<String, String> {
-    let Ok(b) = std::fs::read(path) else { return HashMap::new() };
-    let Ok(serde_json::Value::Object(o)) = serde_json::from_slice(&b) else { return HashMap::new() };
-    o.into_iter().filter_map(|(k, v)| v.as_str().filter(|s| !s.is_empty()).map(|s| (k, s.to_string()))).collect()
+    let Ok(b) = std::fs::read(path) else {
+        return HashMap::new();
+    };
+    let Ok(serde_json::Value::Object(o)) = serde_json::from_slice(&b) else {
+        return HashMap::new();
+    };
+    o.into_iter()
+        .filter_map(|(k, v)| {
+            v.as_str()
+                .filter(|s| !s.is_empty())
+                .map(|s| (k, s.to_string()))
+        })
+        .collect()
 }
 
 /// language-defaults.json: `{"bg":{"keyboard":"Bulgarian","timezone":"Europe/Sofia"},…}`
 fn language_default(path: &str, lang: &str, field: &str) -> Option<String> {
     let b = std::fs::read(path).ok()?;
     let v: serde_json::Value = serde_json::from_slice(&b).ok()?;
-    v.get(lang)?.get(field)?.as_str().filter(|s| !s.is_empty()).map(str::to_string)
+    v.get(lang)?
+        .get(field)?
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
 }
 
 fn is_console_tty() -> bool {
@@ -116,7 +151,9 @@ fn is_console_tty() -> bool {
     if p.is_null() {
         return false;
     }
-    let name = unsafe { std::ffi::CStr::from_ptr(p) }.to_string_lossy().into_owned();
+    let name = unsafe { std::ffi::CStr::from_ptr(p) }
+        .to_string_lossy()
+        .into_owned();
     name.starts_with("/dev/tty")
 }
 
@@ -126,6 +163,8 @@ struct Answers {
     a: emit::Answers,
     disk: String,
     install_target: String,
+    /// the one candidate disk, picked without a list (the configurator's only_disk)
+    only_disk: bool,
     resume_stage: String,
 }
 
@@ -158,6 +197,7 @@ impl Answers {
             ("hostname", &self.hostname),
             ("disk", &self.disk),
             ("install_target", &self.install_target),
+            ("only_disk", &self.only_disk.to_string()),
             ("resume_stage", &self.resume_stage),
         ]
         .iter()
@@ -215,16 +255,22 @@ impl Setup {
     /// i18n_load + set_form_language
     fn load_language(&mut self) {
         self.iso = Iso::load(&self.f["i18n"], &self.a.language);
-        let fl = if self.translated() { self.a.language.clone() } else { "en".into() };
+        let fl = if self.translated() {
+            self.a.language.clone()
+        } else {
+            "en".into()
+        };
         self.form = Form::load(&format!("{}/default/i18n", self.omarchy), &fl);
     }
 
     fn keyboard_default(&self) -> String {
-        language_default(&self.defaults, &self.a.language, "keyboard").unwrap_or_else(|| form::DEFAULT_KEYBOARD.into())
+        language_default(&self.defaults, &self.a.language, "keyboard")
+            .unwrap_or_else(|| form::DEFAULT_KEYBOARD.into())
     }
 
     fn timezone_fallback(&self) -> String {
-        language_default(&self.defaults, &self.a.language, "timezone").unwrap_or_else(|| "UTC".into())
+        language_default(&self.defaults, &self.a.language, "timezone")
+            .unwrap_or_else(|| "UTC".into())
     }
 
     fn intro(&self) -> Vec<(String, Color)> {
@@ -233,14 +279,23 @@ impl Setup {
 
     /// confirm_prepare_for_another_owner
     fn owner(&self, ui: &mut Ui) -> bool {
-        let intro = vec![(self.iso.t("owner.title", &[]), ui::NORMAL), (self.iso.t("owner.detail", &[]), ui::DIM)];
-        let mut c = Confirm::new(self.iso.t("owner.prompt", &[]), self.iso.t("owner.yes", &[]), self.iso.t("owner.no", &[]));
+        let intro = vec![
+            (self.iso.t("owner.title", &[]), ui::NORMAL),
+            (self.iso.t("owner.detail", &[]), ui::DIM),
+        ];
+        let mut c = Confirm::new(
+            self.iso.t("owner.prompt", &[]),
+            self.iso.t("owner.yes", &[]),
+            self.iso.t("owner.no", &[]),
+        );
         matches!(ui.run(&intro, &mut c), R::Ok(true))
     }
 
     /// language_form: Esc asks again; Ctrl+C offers deferring to another owner.
     fn language_form(&mut self, ui: &mut Ui) -> Step {
-        let Some(locales) = &self.locales else { return Step::Next };
+        let Some(locales) = &self.locales else {
+            return Step::Next;
+        };
         let rows = i18n::language_rows(locales, &self.iso.dir, &self.a.language);
         let labels: Vec<String> = rows.iter().map(|r| r.0.clone()).collect();
         loop {
@@ -248,7 +303,12 @@ impl Setup {
                 (self.iso.t("keyboard.intro", &[]), ui::NORMAL),
                 (self.iso.t("keyboard.anotherOwner", &[]), ui::DIM),
             ];
-            let mut p = Filter::new(self.iso.t("language.header", &[]), "Filter...".into(), labels.clone(), 10);
+            let mut p = Filter::new(
+                self.iso.t("language.header", &[]),
+                "Filter...".into(),
+                labels.clone(),
+                10,
+            );
             match ui.run(&intro, &mut p) {
                 R::Ok(i) => {
                     self.a.language = rows[i].1.clone();
@@ -267,12 +327,23 @@ impl Setup {
     /// keyboard_form: Esc goes back to the language, Ctrl+C asks again.
     fn keyboard_form(&mut self, ui: &mut Ui) -> Step {
         let want = self.a.keyboard_label.clone();
-        let want = if want.is_empty() { self.keyboard_default() } else { want };
-        let cur = self.layouts.iter().position(|l| l.label == want).unwrap_or(0);
+        let want = if want.is_empty() {
+            self.keyboard_default()
+        } else {
+            want
+        };
+        let cur = self
+            .layouts
+            .iter()
+            .position(|l| l.label == want)
+            .unwrap_or(0);
         let mut intro = self.intro();
         if !self.translated() && self.a.language != "en" {
             intro.push((
-                format!("The installer stays in English. Omarchy will be in {} once installed.", self.language_label()),
+                format!(
+                    "The installer stays in English. Omarchy will be in {} once installed.",
+                    self.language_label()
+                ),
                 ui::DIM,
             ));
         }
@@ -293,7 +364,11 @@ impl Setup {
 
     fn zones(&mut self) -> (Vec<String>, Option<String>) {
         if self.zones.is_none() {
-            let z = self.geo.take().and_then(|h| h.join().ok()).unwrap_or_default();
+            let z = self
+                .geo
+                .take()
+                .and_then(|h| h.join().ok())
+                .unwrap_or_default();
             self.zones = Some(z);
         }
         self.zones.clone().unwrap()
@@ -312,7 +387,11 @@ impl Setup {
                     }
                     let (zones, geo) = self.zones();
                     let guess = geo.or_else(|| Some(self.timezone_fallback()));
-                    let zones = if zones.is_empty() { vec!["UTC".to_string()] } else { zones };
+                    let zones = if zones.is_empty() {
+                        vec!["UTC".to_string()]
+                    } else {
+                        zones
+                    };
                     let zones = form::order_zones(zones, guess.as_deref());
                     let mut p = Filter::new(
                         self.form.t("setupForm.timezoneHeader", &[]),
@@ -344,8 +423,12 @@ impl Setup {
                                     stage = 2;
                                     break;
                                 }
-                                Err(UserErr::Invalid) => p.notice = Some(self.form.t("setupForm.usernameInvalid", &[])),
-                                Err(UserErr::Reserved) => p.notice = Some(self.form.t("setupForm.usernameReserved", &[])),
+                                Err(UserErr::Invalid) => {
+                                    p.notice = Some(self.form.t("setupForm.usernameInvalid", &[]))
+                                }
+                                Err(UserErr::Reserved) => {
+                                    p.notice = Some(self.form.t("setupForm.usernameReserved", &[]))
+                                }
                             },
                             R::Back if self.preset("timezone").is_some() => return Step::Back,
                             R::Back => {
@@ -388,7 +471,9 @@ impl Setup {
                                 self.a.password = pw;
                                 return Step::Next;
                             }
-                            R::Ok(_) => notice = Some(self.form.t("setupForm.passwordMismatch", &[])),
+                            R::Ok(_) => {
+                                notice = Some(self.form.t("setupForm.passwordMismatch", &[]))
+                            }
                             R::Back => continue,
                             R::Sig => return Step::Abort,
                         }
@@ -406,7 +491,11 @@ impl Setup {
             rows.push((t("summary.language"), self.language_label()));
         }
         if self.preset("keyboard").is_none() {
-            let k = if self.a.keyboard_label.is_empty() { &self.a.keyboard } else { &self.a.keyboard_label };
+            let k = if self.a.keyboard_label.is_empty() {
+                &self.a.keyboard
+            } else {
+                &self.a.keyboard_label
+            };
             rows.push((t("summary.keyboard"), k.clone()));
         }
         if self.preset("timezone").is_none() {
@@ -417,7 +506,10 @@ impl Setup {
             rows.push((t("summary.region"), r));
         }
         rows.push((t("summary.username"), self.a.username.clone()));
-        rows.push((t("summary.password"), "*".repeat(self.a.password.chars().count())));
+        rows.push((
+            t("summary.password"),
+            "*".repeat(self.a.password.chars().count()),
+        ));
         let mut c = Confirm::new(t("summary.prompt"), t("common.yes"), t("common.change"));
         c.table = ui::table_lines(&rows);
         match ui.run(&self.intro(), &mut c) {
@@ -447,7 +539,11 @@ fn quit(term: &mut Term, code: i32, msg: &str) -> ! {
 /// The user gave up: abort.sh's message and exit 1.
 fn abort(term: &mut Term, iso: &Iso) -> ! {
     let retry = iso.t("abort.retry", &["./.automated_script.sh"]);
-    quit(term, 1, &format!("{}\n{retry}", iso.t("abort.default", &[])))
+    quit(
+        term,
+        1,
+        &format!("{}\n{retry}", iso.t("abort.default", &[])),
+    )
 }
 
 /// The screens before the disk step; `main` walks them until the answers are complete.
@@ -475,22 +571,36 @@ pub fn main() -> ! {
     // The timezone list and the geo guess run while the visitor reads the greeter.
     let geo = std::thread::spawn(|| {
         let z = if let Ok(p) = std::env::var("OMARCHY_TIMEZONES_FILE") {
-            std::fs::read_to_string(p).unwrap_or_default().lines().map(String::from).collect()
+            std::fs::read_to_string(p)
+                .unwrap_or_default()
+                .lines()
+                .map(String::from)
+                .collect()
         } else {
             form::zones()
         };
-        let g = if std::env::var("OMARCHY_NO_GEO").is_ok() { None } else { form::guess_timezone(None, None) };
+        let g = if std::env::var("OMARCHY_NO_GEO").is_ok() {
+            None
+        } else {
+            form::guess_timezone(None, None)
+        };
         (z, g)
     });
 
-    let defaults = [format!("{share}/language-defaults.json"), format!("{omarchy}/install/provisioning/language-defaults.json")]
-        .into_iter()
-        .find(|p| std::path::Path::new(p).is_file())
-        .unwrap_or_default();
+    let defaults = [
+        format!("{share}/language-defaults.json"),
+        format!("{omarchy}/install/provisioning/language-defaults.json"),
+    ]
+    .into_iter()
+    .find(|p| std::path::Path::new(p).is_file())
+    .unwrap_or_default();
     let mut s = Setup {
         iso: Iso::load(&f["i18n"], "en"),
         form: Form::load(&format!("{omarchy}/default/i18n"), "en"),
-        locales: i18n::read_locales(&env_or("LANGUAGES_JSON", &format!("{omarchy}/default/i18n/locales.json"))),
+        locales: i18n::read_locales(&env_or(
+            "LANGUAGES_JSON",
+            &format!("{omarchy}/default/i18n/locales.json"),
+        )),
         layouts: form::layouts(),
         defaults,
         presets,
@@ -528,11 +638,17 @@ pub fn main() -> ! {
         eprintln!("/dev/tty: {e}");
         exit(1)
     });
-    let mut ui = Ui { term: &mut term, logo: &logo, logo_w };
+    let mut ui = Ui {
+        term: &mut term,
+        logo: &logo,
+        logo_w,
+    };
 
     let oem = env("OMARCHY_OEM") == "1";
     let ask_language = !oem && s.preset("language").is_none() && s.locales.is_some();
-    let skip_summary = ["language", "keyboard", "timezone"].iter().all(|k| s.preset(k).is_some());
+    let skip_summary = ["language", "keyboard", "timezone"]
+        .iter()
+        .all(|k| s.preset(k).is_some());
     let mut stage = if !resume.is_empty() {
         Stage::User
     } else if !oem && env("OMARCHY_NO_GREETER") != "1" {
@@ -543,14 +659,25 @@ pub fn main() -> ! {
     loop {
         stage = match stage {
             Stage::Greeter => {
-                let try_layer = env_or("TRY_LAYER", &format!("/run/archiso/bootmnt/arch/{}/omarchy-try.sfs", std::env::consts::ARCH));
+                let try_layer = env_or(
+                    "TRY_LAYER",
+                    &format!(
+                        "/run/archiso/bootmnt/arch/{}/omarchy-try.sfs",
+                        std::env::consts::ARCH
+                    ),
+                );
                 let mut g = Greeter {
                     tagline: s.iso.t("greeter.tagline", &[]),
                     hint: s.iso.t("greeter.hint", &[]),
-                    try_: std::path::Path::new(&try_layer).exists().then(|| s.iso.t("greeter.try", &[])),
+                    try_: std::path::Path::new(&try_layer)
+                        .exists()
+                        .then(|| s.iso.t("greeter.try", &[])),
                     sel: 0,
                 };
-                let ready = env_or("OMARCHY_GREETER_READY_FILE", "/run/omarchy-iso/greeter-ready");
+                let ready = env_or(
+                    "OMARCHY_GREETER_READY_FILE",
+                    "/run/omarchy-iso/greeter-ready",
+                );
                 match ui.greeter(&mut g, &ready) {
                     R::Ok(false) => Stage::Language,
                     R::Ok(true) => quit(ui.term, TRY, ""),
@@ -561,7 +688,11 @@ pub fn main() -> ! {
                 if ask_language {
                     s.language_form(&mut ui);
                 }
-                if s.a.defer_provisioning || s.preset("keyboard").is_some() { Stage::Console } else { Stage::Keyboard }
+                if s.a.defer_provisioning || s.preset("keyboard").is_some() {
+                    Stage::Console
+                } else {
+                    Stage::Keyboard
+                }
             }
             Stage::Keyboard => match s.keyboard_form(&mut ui) {
                 Step::Back if ask_language => Stage::Language,
@@ -570,7 +701,11 @@ pub fn main() -> ! {
             },
             Stage::Console => {
                 if !s.a.defer_provisioning && is_console_tty() {
-                    let _ = Command::new("loadkeys").args(["-q", &s.a.keyboard]).stdout(Stdio::null()).stderr(Stdio::null()).status();
+                    let _ = Command::new("loadkeys")
+                        .args(["-q", &s.a.keyboard])
+                        .stdout(Stdio::null())
+                        .stderr(Stdio::null())
+                        .status();
                 }
                 if !s.a.defer_provisioning && s.needs_kmscon_switch() {
                     leave(ui.term);
@@ -621,8 +756,8 @@ pub fn main() -> ! {
         if s.a.timezone.is_empty() {
             s.a.timezone = "UTC".into();
         }
-        s.a.password_hash =
-            password_hash(&s.a.password).unwrap_or_else(|| quit(ui.term, 1, "openssl passwd -6 failed"));
+        s.a.password_hash = password_hash(&s.a.password)
+            .unwrap_or_else(|| quit(ui.term, 1, "openssl passwd -6 failed"));
         let hw = form::hardware_name(
             &env_or("OMARCHY_DMI_DIR", "/sys/class/dmi/id"),
             &env_or("OMARCHY_DEVICE_TREE_MODEL", "/proc/device-tree/model"),
@@ -634,14 +769,20 @@ pub fn main() -> ! {
     let disks = crate::disks(&s.f["lsblk"], &s.iso).unwrap_or_else(|m| quit(ui.term, 1, &m));
     let t = s.iso.clone();
     // a deferred install always takes the whole disk
-    let free = if s.a.defer_provisioning { "no".into() } else { s.f["free"].clone() };
+    let free = if s.a.defer_provisioning {
+        "no".into()
+    } else {
+        s.f["free"].clone()
+    };
     let mut wz = Wizard::new(t, s.f["uefi"].clone(), free, disks);
+    wz.language = s.a.language.clone();
     wz.run(&mut ui);
     match wz.done.take().unwrap() {
         Ok(target) => {
             leave(ui.term);
             s.a.disk = wz.disk.clone();
             s.a.install_target = target;
+            s.a.only_disk = wz.only;
             s.a.print();
             exit(0)
         }
@@ -649,7 +790,6 @@ pub fn main() -> ! {
         Err(code) => quit(ui.term, code, ""),
     }
 }
-
 
 #[cfg(test)]
 mod tests {

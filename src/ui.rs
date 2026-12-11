@@ -22,6 +22,8 @@ pub const DIM: Color = Color::Indexed(8);
 /// Placeholders.
 pub const FAINT: Color = Color::Indexed(240);
 pub const NORMAL: Color = Color::Reset;
+/// `--foreground 1`: warnings
+pub const RED: Color = Color::Indexed(1);
 
 /// A prompt's outcome: gum's exit 0, 1 (Esc) and 130 (Ctrl+C).
 #[derive(Debug, PartialEq)]
@@ -54,7 +56,13 @@ fn ctrl(k: &KeyEvent, c: char) -> bool {
 /// A key that types: no Ctrl or Alt held.
 fn typed(k: &KeyEvent) -> Option<char> {
     match k.code {
-        KeyCode::Char(c) if !k.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) => Some(c),
+        KeyCode::Char(c)
+            if !k
+                .modifiers
+                .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
+        {
+            Some(c)
+        }
         _ => None,
     }
 }
@@ -67,7 +75,11 @@ fn width(s: &str) -> usize {
 /// right edge of the screen, as the configurator's PADDING_LEFT.
 pub fn column(area: Rect, logo_w: usize) -> Rect {
     let x = area.width.saturating_sub(logo_w as u16) / 2;
-    Rect { x: area.x + x, width: area.width - x, ..area }
+    Rect {
+        x: area.x + x,
+        width: area.width - x,
+        ..area
+    }
 }
 
 /// draw_screen: the logo from row 1, a blank line, the step's text; returns
@@ -75,8 +87,10 @@ pub fn column(area: Rect, logo_w: usize) -> Rect {
 fn frame(fr: &mut Frame, logo: &[String], logo_w: usize, intro: &[(String, Color)]) -> Rect {
     let col = column(fr.area(), logo_w);
     let fw = col.width.max(10) as usize;
-    let mut lines: Vec<Line> =
-        logo.iter().map(|l| Line::styled(l.clone(), Style::new().fg(Color::Green))).collect();
+    let mut lines: Vec<Line> = logo
+        .iter()
+        .map(|l| Line::styled(l.clone(), Style::new().fg(Color::Green)))
+        .collect();
     lines.push(Line::raw(""));
     for (s, c) in intro {
         for w in wrap(s, fw) {
@@ -84,8 +98,12 @@ fn frame(fr: &mut Frame, logo: &[String], logo_w: usize, intro: &[(String, Color
         }
     }
     let h = (lines.len() as u16).min(col.height.saturating_sub(1));
-    let [_, top, rest] =
-        Layout::vertical([Constraint::Length(1), Constraint::Length(h), Constraint::Fill(1)]).areas(col);
+    let [_, top, rest] = Layout::vertical([
+        Constraint::Length(1),
+        Constraint::Length(h),
+        Constraint::Fill(1),
+    ])
+    .areas(col);
     fr.render_widget(Paragraph::new(lines), top);
     rest
 }
@@ -175,15 +193,38 @@ impl Greeter {
         let ch = lh + 4 + self.try_.is_some() as u16;
         let top = a.y + a.height.saturating_sub(ch) / 2;
         let col = column(a, logo_w);
-        let lines: Vec<Line> =
-            logo.iter().map(|l| Line::styled(l.clone(), Style::new().fg(Color::Green))).collect();
-        fr.render_widget(Paragraph::new(lines), Rect { y: top, height: lh, ..col }.intersection(a));
+        let lines: Vec<Line> = logo
+            .iter()
+            .map(|l| Line::styled(l.clone(), Style::new().fg(Color::Green)))
+            .collect();
+        fr.render_widget(
+            Paragraph::new(lines),
+            Rect {
+                y: top,
+                height: lh,
+                ..col
+            }
+            .intersection(a),
+        );
         let mut row = |y: u16, s: &str, c: Color| {
-            let r = Rect { x: a.x, y, width: a.width, height: 1 }.intersection(a);
-            let p = Paragraph::new(Line::styled(s.to_string(), Style::new().fg(c))).alignment(Alignment::Center);
+            let r = Rect {
+                x: a.x,
+                y,
+                width: a.width,
+                height: 1,
+            }
+            .intersection(a);
+            let p = Paragraph::new(Line::styled(s.to_string(), Style::new().fg(c)))
+                .alignment(Alignment::Center);
             fr.render_widget(p, r);
         };
-        let shade = |i: usize| if self.sel == i { NORMAL } else { Color::DarkGray };
+        let shade = |i: usize| {
+            if self.sel == i {
+                NORMAL
+            } else {
+                Color::DarkGray
+            }
+        };
         row(top + lh + 1, &self.tagline, NORMAL);
         row(top + lh + 3, &self.hint, shade(0));
         if let Some(t) = &self.try_ {
@@ -220,13 +261,19 @@ fn header_lines(h: &str, fw: usize) -> Vec<Line<'static>> {
     if h.is_empty() {
         return vec![];
     }
-    wrap(h, fw).into_iter().map(|l| Line::styled(l, Style::new().fg(HEADER))).collect()
+    wrap(h, fw)
+        .into_iter()
+        .map(|l| Line::styled(l, Style::new().fg(HEADER)))
+        .collect()
 }
 
 fn item_line(s: &str, on: bool, fw: usize) -> Line<'static> {
     let text = truncate(s, fw.saturating_sub(2));
     if on {
-        Line::from(vec![Span::styled("> ", Style::new().fg(ACCENT)), Span::styled(text, Style::new().fg(ACCENT))])
+        Line::from(vec![
+            Span::styled("> ", Style::new().fg(ACCENT)),
+            Span::styled(text, Style::new().fg(ACCENT)),
+        ])
     } else {
         Line::raw(format!("  {text}"))
     }
@@ -239,8 +286,20 @@ fn step(cur: &mut usize, n: usize, k: &KeyEvent, letters: bool, gum: bool) -> bo
         return false;
     }
     let c = |ch| letters && typed(k) == Some(ch);
-    let up = |cur: &mut usize| *cur = if gum { (*cur + n - 1) % n } else { cur.saturating_sub(1) };
-    let down = |cur: &mut usize| *cur = if gum { (*cur + 1) % n } else { (*cur + 1).min(n - 1) };
+    let up = |cur: &mut usize| {
+        *cur = if gum {
+            (*cur + n - 1) % n
+        } else {
+            cur.saturating_sub(1)
+        }
+    };
+    let down = |cur: &mut usize| {
+        *cur = if gum {
+            (*cur + 1) % n
+        } else {
+            (*cur + 1).min(n - 1)
+        }
+    };
     match k.code {
         KeyCode::Up => up(cur),
         KeyCode::Down => down(cur),
@@ -270,7 +329,14 @@ pub struct Choose {
 impl Choose {
     pub fn new(header: String, items: Vec<String>, cur: usize, rows: usize) -> Choose {
         let cur = cur.min(items.len().saturating_sub(1));
-        Choose { header, items, cur, rows, gum: true, off: 0 }
+        Choose {
+            header,
+            items,
+            cur,
+            rows,
+            gum: true,
+            off: 0,
+        }
     }
 }
 
@@ -280,7 +346,9 @@ impl Prompt for Choose {
     fn render(&mut self, fr: &mut Frame, a: Rect) {
         let fw = a.width.max(10) as usize;
         let mut lines = header_lines(&self.header, fw);
-        let rows = self.rows.min((a.height as usize).saturating_sub(lines.len()).max(1));
+        let rows = self
+            .rows
+            .min((a.height as usize).saturating_sub(lines.len()).max(1));
         scroll(&mut self.off, self.cur, rows);
         for (i, s) in self.items.iter().enumerate().skip(self.off).take(rows) {
             lines.push(item_line(s, i == self.cur, fw));
@@ -328,8 +396,11 @@ pub fn score(item: &str, q: &str) -> Option<i64> {
 }
 
 pub fn filter_order(items: &[String], q: &str) -> Vec<usize> {
-    let mut hits: Vec<(i64, usize)> =
-        items.iter().enumerate().filter_map(|(i, s)| score(s, q).map(|sc| (sc, i))).collect();
+    let mut hits: Vec<(i64, usize)> = items
+        .iter()
+        .enumerate()
+        .filter_map(|(i, s)| score(s, q).map(|sc| (sc, i)))
+        .collect();
     hits.sort_by_key(|&(sc, _)| std::cmp::Reverse(sc)); // stable: ties keep list order
     hits.into_iter().map(|(_, i)| i).collect()
 }
@@ -348,7 +419,16 @@ pub struct Filter {
 impl Filter {
     pub fn new(header: String, placeholder: String, items: Vec<String>, rows: usize) -> Filter {
         let hits = (0..items.len()).collect();
-        Filter { header, placeholder, items, rows, query: String::new(), hits, cur: 0, off: 0 }
+        Filter {
+            header,
+            placeholder,
+            items,
+            rows,
+            query: String::new(),
+            hits,
+            cur: 0,
+            off: 0,
+        }
     }
 
     fn refilter(&mut self) {
@@ -379,7 +459,9 @@ impl Prompt for Filter {
             input.push(cursor_cell(" "));
         }
         lines.push(Line::from(input));
-        let rows = self.rows.min((a.height as usize).saturating_sub(lines.len()).max(1));
+        let rows = self
+            .rows
+            .min((a.height as usize).saturating_sub(lines.len()).max(1));
         scroll(&mut self.off, self.cur, rows);
         for (n, &i) in self.hits.iter().enumerate().skip(self.off).take(rows) {
             lines.push(item_line(&self.items[i], n == self.cur, fw));
@@ -408,9 +490,21 @@ impl Prompt for Filter {
                 let n = self.hits.len();
                 if !step(&mut self.cur, n, k, false, true) {
                     if ctrl(k, 'k') {
-                        step(&mut self.cur, n, &KeyEvent::new(KeyCode::Up, KeyModifiers::NONE), false, true);
+                        step(
+                            &mut self.cur,
+                            n,
+                            &KeyEvent::new(KeyCode::Up, KeyModifiers::NONE),
+                            false,
+                            true,
+                        );
                     } else if ctrl(k, 'j') {
-                        step(&mut self.cur, n, &KeyEvent::new(KeyCode::Down, KeyModifiers::NONE), false, true);
+                        step(
+                            &mut self.cur,
+                            n,
+                            &KeyEvent::new(KeyCode::Down, KeyModifiers::NONE),
+                            false,
+                            true,
+                        );
                     }
                 }
             }
@@ -432,7 +526,14 @@ pub struct Input {
 
 impl Input {
     pub fn new(prompt: String, placeholder: String, password: bool) -> Input {
-        Input { prompt, placeholder, password, notice: None, value: vec![], pos: 0 }
+        Input {
+            prompt,
+            placeholder,
+            password,
+            notice: None,
+            value: vec![],
+            pos: 0,
+        }
     }
 
     pub fn value(&self) -> String {
@@ -451,10 +552,16 @@ impl Prompt for Input {
             spans.push(cursor_cell(&first));
             spans.push(Span::styled(ph.collect::<String>(), Style::new().fg(FAINT)));
         } else {
-            let shown: Vec<char> =
-                if self.password { vec!['*'; self.value.len()] } else { self.value.clone() };
+            let shown: Vec<char> = if self.password {
+                vec!['*'; self.value.len()]
+            } else {
+                self.value.clone()
+            };
             spans.push(Span::raw(shown[..self.pos].iter().collect::<String>()));
-            let at = shown.get(self.pos).map(|c| c.to_string()).unwrap_or_else(|| " ".into());
+            let at = shown
+                .get(self.pos)
+                .map(|c| c.to_string())
+                .unwrap_or_else(|| " ".into());
             spans.push(cursor_cell(&at));
             if self.pos + 1 < shown.len() {
                 spans.push(Span::raw(shown[self.pos + 1..].iter().collect::<String>()));
@@ -539,7 +646,14 @@ pub struct Confirm {
 
 impl Confirm {
     pub fn new(prompt: String, yes: String, no: String) -> Confirm {
-        Confirm { prompt, yes, no, val: true, table: vec![], center: false }
+        Confirm {
+            prompt,
+            yes,
+            no,
+            val: true,
+            table: vec![],
+            center: false,
+        }
     }
 }
 
@@ -548,7 +662,13 @@ impl Confirm {
 fn center(area: Rect, items: &[Constraint], spacing: u16) -> Vec<Rect> {
     let used: u16 = items
         .iter()
-        .map(|c| if let Constraint::Length(n) = c { *n + spacing } else { 0 })
+        .map(|c| {
+            if let Constraint::Length(n) = c {
+                *n + spacing
+            } else {
+                0
+            }
+        })
         .sum();
     let odd = area.width.saturating_sub(used) % 2;
     let mut cs = items.to_vec();
@@ -556,7 +676,10 @@ fn center(area: Rect, items: &[Constraint], spacing: u16) -> Vec<Rect> {
     let r = Layout::horizontal(cs)
         .spacing(spacing)
         .flex(Flex::Center)
-        .split(Rect { width: area.width - odd, ..area });
+        .split(Rect {
+            width: area.width - odd,
+            ..area
+        });
     r[..items.len()].to_vec()
 }
 
@@ -573,17 +696,31 @@ impl Prompt for Confirm {
         let prompt = wrap(&self.prompt, fw);
         let tw = prompt.iter().map(|l| width(l)).max().unwrap_or(0) as u16;
         // GUM_CONFIRM_*: prompt 6, selected 0 on 2, unselected 7 on 0, padding 0 3, margin 1
-        lines.extend(prompt.into_iter().map(|l| Line::styled(l, Style::new().fg(Color::Cyan))));
+        lines.extend(
+            prompt
+                .into_iter()
+                .map(|l| Line::styled(l, Style::new().fg(Color::Cyan))),
+        );
         let bw = |s: &str| width(s) as u16 + 6;
         let (yw, nw) = (bw(&self.yes), bw(&self.no));
         let r = if self.center {
             // short of rows, the prompt gives way rather than the buttons; margin-right 1 on
             // each button and the pair centred under the prompt
-            let [text, _, row] =
-                Layout::vertical([Constraint::Length(lines.len() as u16), Constraint::Length(1), Constraint::Length(1)])
-                    .areas(a);
+            let [text, _, row] = Layout::vertical([
+                Constraint::Length(lines.len() as u16),
+                Constraint::Length(1),
+                Constraint::Length(1),
+            ])
+            .areas(a);
             fr.render_widget(Paragraph::new(lines), text);
-            center(Rect { width: tw.min(row.width), ..row }, &[Constraint::Length(yw), Constraint::Length(nw)], 1)
+            center(
+                Rect {
+                    width: tw.min(row.width),
+                    ..row
+                },
+                &[Constraint::Length(yw), Constraint::Length(nw)],
+                1,
+            )
         } else {
             // one block from the top: short of rows, the buttons are clipped first
             let y = a.y + lines.len() as u16 + 1;
@@ -592,13 +729,26 @@ impl Prompt for Confirm {
                 return;
             }
             let row = Rect { y, height: 1, ..a };
-            Layout::horizontal([Constraint::Length(yw), Constraint::Length(nw)]).spacing(2).split(row).to_vec()
+            Layout::horizontal([Constraint::Length(yw), Constraint::Length(nw)])
+                .spacing(2)
+                .split(row)
+                .to_vec()
         };
         let st = |on: bool| {
-            if on { Style::new().fg(Color::Black).bg(Color::Green) } else { Style::new().fg(Color::Gray).bg(Color::Black) }
+            if on {
+                Style::new().fg(Color::Black).bg(Color::Green)
+            } else {
+                Style::new().fg(Color::Gray).bg(Color::Black)
+            }
         };
-        fr.render_widget(Paragraph::new(format!("   {}   ", self.yes)).style(st(self.val)), r[0]);
-        fr.render_widget(Paragraph::new(format!("   {}   ", self.no)).style(st(!self.val)), r[1]);
+        fr.render_widget(
+            Paragraph::new(format!("   {}   ", self.yes)).style(st(self.val)),
+            r[0],
+        );
+        fr.render_widget(
+            Paragraph::new(format!("   {}   ", self.no)).style(st(!self.val)),
+            r[1],
+        );
     }
 
     fn key(&mut self, k: &KeyEvent) -> Option<R<bool>> {
@@ -627,8 +777,10 @@ mod tests {
 
     #[test]
     fn filter_ranks_substrings_first() {
-        let items: Vec<String> =
-            ["Europe/Oslo", "Europe/London", "America/Los_Angeles"].iter().map(|s| s.to_string()).collect();
+        let items: Vec<String> = ["Europe/Oslo", "Europe/London", "America/Los_Angeles"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
         assert_eq!(filter_order(&items, "los"), vec![2]); // "oslo" has no l..o..s
         assert_eq!(filter_order(&items, "eol"), vec![1, 0, 2]); // subsequences, tightest span first
         assert_eq!(filter_order(&items, ""), vec![0, 1, 2]);
@@ -685,7 +837,10 @@ mod tests {
 
     #[test]
     fn table() {
-        let t = table_lines(&[("Field".into(), "Value".into()), ("User".into(), "jonny".into())]);
+        let t = table_lines(&[
+            ("Field".into(), "Value".into()),
+            ("User".into(), "jonny".into()),
+        ]);
         assert_eq!(t[0], "╭─────┬─────╮");
         assert_eq!(t[3], "│User │jonny│");
         assert_eq!(t.len(), 5);

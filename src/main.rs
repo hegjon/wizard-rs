@@ -10,10 +10,10 @@
 //! the answer. No gum, and no terminal query (no OSC 11, no DA1), so nothing waits on a console
 //! that does not answer.
 mod emit;
+mod flow;
 mod form;
 mod i18n;
 mod ui;
-mod flow;
 
 use i18n::Iso;
 use ui::{Ui, R};
@@ -83,7 +83,11 @@ const LSBLK_COLS: &str = "NAME,TYPE,SIZE,RM,TRAN,VENDOR,MODEL,PKNAME,FSTYPE,MOUN
 /// when lsblk fails or there is nothing to install to.
 fn disks(fixture: &str, t: &Iso) -> Result<Vec<Dev>, String> {
     let devs = read_disks(fixture).map_err(|e| format!("lsblk: {e}"))?;
-    let exclude = if fixture.is_empty() { boot_disk(&devs) } else { String::new() };
+    let exclude = if fixture.is_empty() {
+        boot_disk(&devs)
+    } else {
+        String::new()
+    };
     let disks = candidates(&devs, &exclude);
     if disks.is_empty() {
         return Err(t.t("disk.none", &[]));
@@ -94,13 +98,21 @@ fn disks(fixture: &str, t: &Iso) -> Result<Vec<Dev>, String> {
 /// The logo's lines and its widest one; exits when the file can't be read.
 fn load_logo(path: &str) -> (Vec<String>, usize) {
     let logo = match std::fs::read_to_string(path) {
-        Ok(s) => s.trim_end_matches('\n').split('\n').map(String::from).collect::<Vec<_>>(),
+        Ok(s) => s
+            .trim_end_matches('\n')
+            .split('\n')
+            .map(String::from)
+            .collect::<Vec<_>>(),
         Err(e) => {
             eprintln!("{path}: {e}");
             exit(1)
         }
     };
-    let w = logo.iter().map(|l| UnicodeWidthStr::width(l.as_str())).max().unwrap_or(0);
+    let w = logo
+        .iter()
+        .map(|l| UnicodeWidthStr::width(l.as_str()))
+        .max()
+        .unwrap_or(0);
     (logo, w)
 }
 
@@ -124,17 +136,25 @@ fn read_disks(fixture: &str) -> Result<Vec<Dev>, String> {
 }
 
 fn is_disk_name(n: &str) -> bool {
-    let Some(r) = n.strip_prefix("/dev/") else { return false };
-    ["sd", "hd", "vd", "nvme", "mmcblk", "xv"].iter().any(|p| r.starts_with(p))
+    let Some(r) = n.strip_prefix("/dev/") else {
+        return false;
+    };
+    ["sd", "hd", "vd", "nvme", "mmcblk", "xv"]
+        .iter()
+        .any(|p| r.starts_with(p))
 }
 
 /// /dev/mmcblkN(bootN|rpmb)
 fn is_mmc_aux(n: &str) -> bool {
-    let Some(r) = n.strip_prefix("/dev/mmcblk") else { return false };
+    let Some(r) = n.strip_prefix("/dev/mmcblk") else {
+        return false;
+    };
     let rest = r.trim_start_matches(|c: char| c.is_ascii_digit());
     rest.len() < r.len()
         && (rest == "rpmb"
-            || rest.strip_prefix("boot").is_some_and(|d| !d.is_empty() && d.chars().all(|c| c.is_ascii_digit())))
+            || rest
+                .strip_prefix("boot")
+                .is_some_and(|d| !d.is_empty() && d.chars().all(|c| c.is_ascii_digit())))
 }
 
 /// install_disk_candidates: internal disks first, then lsblk order, minus the boot media.
@@ -176,7 +196,11 @@ fn human_size(b: i64) -> String {
 fn disk_info(d: &Dev) -> String {
     let label = match (d.vendor.as_str(), d.model.as_str()) {
         (v, m) if !v.is_empty() && !m.is_empty() => {
-            if m.contains(v) { m.to_string() } else { format!("{v} {m}") }
+            if m.contains(v) {
+                m.to_string()
+            } else {
+                format!("{v} {m}")
+            }
         }
         ("", m) if !m.is_empty() => m.to_string(),
         (v, _) => v.to_string(),
@@ -188,7 +212,11 @@ fn disk_info(d: &Dev) -> String {
     fn walk(ch: &[Dev], parts: &mut Vec<String>) {
         for p in ch {
             if p.typ == "part" {
-                let mut fs = if p.fstype.is_empty() { "unknown".into() } else { p.fstype.clone() };
+                let mut fs = if p.fstype.is_empty() {
+                    "unknown".into()
+                } else {
+                    p.fstype.clone()
+                };
                 if !p.mountpoint.is_empty() {
                     fs += &format!("({})", p.mountpoint);
                 }
@@ -210,7 +238,10 @@ fn has_free_region(disk: &str, ov: &str) -> bool {
     if ov != "auto" {
         return ov == "yes";
     }
-    let Ok(o) = Command::new("parted").args(["-ms", disk, "unit", "B", "print", "free"]).output() else {
+    let Ok(o) = Command::new("parted")
+        .args(["-ms", disk, "unit", "B", "print", "free"])
+        .output()
+    else {
         return false;
     };
     if !o.status.success() {
@@ -220,7 +251,10 @@ fn has_free_region(disk: &str, ov: &str) -> bool {
         let f: Vec<&str> = l.trim_end_matches(';').split(':').collect();
         f.len() >= 5
             && f[f.len() - 1] == "free"
-            && f[3].trim_end_matches('B').parse::<i64>().is_ok_and(|n| n > 0)
+            && f[3]
+                .trim_end_matches('B')
+                .parse::<i64>()
+                .is_ok_and(|n| n > 0)
     })
 }
 
@@ -232,7 +266,10 @@ fn uefi(ov: &str) -> bool {
 }
 
 fn boot_disk(devs: &[Dev]) -> String {
-    let Ok(o) = Command::new("findmnt").args(["-no", "SOURCE", "/run/archiso/bootmnt"]).output() else {
+    let Ok(o) = Command::new("findmnt")
+        .args(["-no", "SOURCE", "/run/archiso/bootmnt"])
+        .output()
+    else {
         return String::new();
     };
     let want = String::from_utf8_lossy(&o.stdout).trim().to_string();
@@ -248,7 +285,11 @@ fn boot_disk(devs: &[Dev]) -> String {
         }
         None
     }
-    if want.is_empty() { String::new() } else { find(devs, "", &want).unwrap_or_default() }
+    if want.is_empty() {
+        String::new()
+    } else {
+        find(devs, "", &want).unwrap_or_default()
+    }
 }
 
 // ---------------------------------------------------------------- terminal
@@ -340,6 +381,12 @@ struct Wizard {
     mode: String,
     mode_ask: bool,
     done: Option<Result<String, i32>>, // Ok(install_target) | Err(exit code)
+    /// `$OMARCHY_DISK_NOTICE` (the configurator's --disk-notice): firmware notice and
+    /// shared-ESP warning lines for the overwrite confirm
+    notice_cmd: String,
+    language: String,
+    /// the firmware lines, staged once
+    firmware: Option<Vec<(String, Color)>>,
 }
 
 /// Word wrap to `w` columns (huh wraps titles to the form width).
@@ -367,7 +414,11 @@ fn truncate(s: &str, w: usize) -> String {
     }
     let mut out = String::new();
     for c in s.chars() {
-        if UnicodeWidthStr::width(out.as_str()) + unicode_width::UnicodeWidthChar::width(c).unwrap_or(0) + 1 > w {
+        if UnicodeWidthStr::width(out.as_str())
+            + unicode_width::UnicodeWidthChar::width(c).unwrap_or(0)
+            + 1
+            > w
+        {
             break;
         }
         out.push(c);
@@ -390,6 +441,9 @@ impl Wizard {
             mode: String::new(),
             mode_ask: false,
             done: None,
+            notice_cmd: std::env::var("OMARCHY_DISK_NOTICE").unwrap_or_default(),
+            language: String::new(),
+            firmware: None,
         }
     }
 
@@ -416,7 +470,11 @@ impl Wizard {
         }
         self.scr = Scr::Disk;
         self.say(self.t.t("disk.intro", &[]));
-        let opts = self.disks.iter().map(|d| (disk_info(d), d.name.clone())).collect();
+        let opts = self
+            .disks
+            .iter()
+            .map(|d| (disk_info(d), d.name.clone()))
+            .collect();
         let (title, cur) = (self.t.t("disk.header", &[]), self.disk.clone());
         self.select(title, opts, &cur);
     }
@@ -455,16 +513,73 @@ impl Wizard {
         self.select(title, opts, "full_disk");
     }
 
+    /// confirm_disk_overwrite's notices, from the configurator: `fw\t…` lines (the first in red,
+    /// as render_firmware_notice), then `warn\t…` (red) and `detail\t…` for a shared ESP.
+    fn notices(&mut self) -> (Vec<(String, Color)>, bool) {
+        if self.notice_cmd.is_empty() {
+            return (vec![], false);
+        }
+        let want_fw = self.firmware.is_none();
+        let out = std::process::Command::new(&self.notice_cmd)
+            .args(["--disk-notice", &self.disk])
+            .env("language", &self.language)
+            .env("only_disk", self.only.to_string())
+            .env("OMARCHY_NOTICE_FIRMWARE", if want_fw { "1" } else { "0" })
+            .stdin(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .output()
+            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+            .unwrap_or_default();
+        let (mut fw, mut warn) = (vec![], vec![]);
+        for l in out.lines() {
+            let Some((k, v)) = l.split_once('\t') else {
+                continue;
+            };
+            match k {
+                "fw" => fw.push((
+                    v.to_string(),
+                    if fw.is_empty() { ui::RED } else { ui::NORMAL },
+                )),
+                "warn" => warn.push((v.to_string(), ui::RED)),
+                "detail" => warn.push((v.to_string(), ui::NORMAL)),
+                _ => {}
+            }
+        }
+        if want_fw {
+            if !fw.is_empty() {
+                fw.push((String::new(), ui::NORMAL));
+            }
+            self.firmware = Some(fw);
+        }
+        let shared = !warn.is_empty();
+        if shared {
+            warn.push((String::new(), ui::NORMAL));
+        }
+        let mut lines = self.firmware.clone().unwrap_or_default();
+        lines.extend(warn);
+        (lines, shared)
+    }
+
     fn to_confirm(&mut self) {
-        let d = self.disks.iter().find(|d| d.name == self.disk).cloned().unwrap_or_default();
+        let d = self
+            .disks
+            .iter()
+            .find(|d| d.name == self.disk)
+            .cloned()
+            .unwrap_or_default();
         self.scr = Scr::Confirm;
+        let (mut lines, shared) = self.notices();
         self.say(self.t.t("overwrite.warning", &[]));
+        lines.append(&mut self.intro);
+        self.intro = lines;
         let mut c = ui::Confirm::new(
             self.t.t("overwrite.prompt", &[&disk_info(&d)]),
             self.t.t("install.yes", &[]),
             self.t.t("common.change", &[]),
         );
         c.center = true;
+        // gum confirm --default=false under a shared-ESP warning
+        c.val = !shared;
         self.w = Widget::Confirm(c);
     }
 
@@ -513,7 +628,9 @@ impl Wizard {
         self.to_disk();
         while self.done.is_none() {
             let r = match &mut self.w {
-                Widget::Select(c, values) => ui.run(&self.intro, c).map(|i| (values[i].clone(), false)),
+                Widget::Select(c, values) => {
+                    ui.run(&self.intro, c).map(|i| (values[i].clone(), false))
+                }
                 Widget::Confirm(c) => ui.run(&self.intro, c).map(|yes| (String::new(), yes)),
             };
             match r {
@@ -564,7 +681,12 @@ fn flags() -> HashMap<String, String> {
 /// variables in the environment (the parity test feeds bash and this the same values).
 fn emit_main(target: &str) -> ! {
     let e = |k: &str| std::env::var(k).unwrap_or_default();
-    let n = |k: &str| e(k).parse::<i64>().unwrap_or_else(|_| { eprintln!("{k}: not a number"); exit(2) });
+    let n = |k: &str| {
+        e(k).parse::<i64>().unwrap_or_else(|_| {
+            eprintln!("{k}: not a number");
+            exit(2)
+        })
+    };
     let a = emit::Answers {
         language: e("language"),
         keyboard: e("keyboard"),
@@ -585,7 +707,10 @@ fn emit_main(target: &str) -> ! {
         runtime_package: e("OMARCHY_RUNTIME_PACKAGE"),
     };
     let t = match target {
-        "full_disk" => emit::Target::FullDisk { disk: e("disk"), size: n("disk_size") },
+        "full_disk" => emit::Target::FullDisk {
+            disk: e("disk"),
+            size: n("disk_size"),
+        },
         "free_space" => emit::Target::FreeSpace {
             disk: e("disk"),
             plan: emit::FreePlan {
@@ -596,10 +721,19 @@ fn emit_main(target: &str) -> ! {
                 root_end_b: n("ROOT_END_B"),
             },
         },
-        _ => { eprintln!("emit: full_disk or free_space"); exit(2) }
+        _ => {
+            eprintln!("emit: full_disk or free_space");
+            exit(2)
+        }
     };
-    let conf = emit::user_configuration(&a, &b, &t).unwrap_or_else(|e| { eprintln!("emit: {e}"); exit(1) });
-    print!("User Configuration:\n{conf}\n\nUser Credentials:\n{}", emit::user_credentials(&a));
+    let conf = emit::user_configuration(&a, &b, &t).unwrap_or_else(|e| {
+        eprintln!("emit: {e}");
+        exit(1)
+    });
+    print!(
+        "User Configuration:\n{conf}\n\nUser Credentials:\n{}",
+        emit::user_credentials(&a)
+    );
     exit(0)
 }
 
@@ -624,7 +758,11 @@ fn main() {
         exit(1)
     });
     let mut wz = Wizard::new(t, f["uefi"].clone(), f["free"].clone(), disks);
-    wz.run(&mut Ui { term: &mut term, logo: &logo, logo_w });
+    wz.run(&mut Ui {
+        term: &mut term,
+        logo: &logo,
+        logo_w,
+    });
     leave(&mut term);
     drop(term);
     match wz.done.unwrap() {
@@ -656,10 +794,18 @@ mod tests {
     #[test]
     fn info_and_order() {
         let doc: Value = serde_json::from_str(include_str!("../fixtures/two.json")).unwrap();
-        let devs: Vec<Dev> = doc["blockdevices"].as_array().unwrap().iter().map(dev_from).collect();
+        let devs: Vec<Dev> = doc["blockdevices"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(dev_from)
+            .collect();
         let c = candidates(&devs, "");
         assert_eq!(c.len(), 2);
-        assert_eq!(disk_info(&c[0]), "/dev/sda (119.2G) - ATA SAMSUNG SSD PM830 [vfat(/boot), ext4(/)]");
+        assert_eq!(
+            disk_info(&c[0]),
+            "/dev/sda (119.2G) - ATA SAMSUNG SSD PM830 [vfat(/boot), ext4(/)]"
+        );
         assert_eq!(disk_info(&c[1]), "/dev/sdb (29.8G) - SanDisk Ultra");
         assert!(candidates(&devs, "/dev/sdb").len() == 1);
     }

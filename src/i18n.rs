@@ -31,8 +31,12 @@ pub struct Iso {
 }
 
 fn flat_strings(path: &str, into: &mut HashMap<String, String>) -> bool {
-    let Ok(b) = std::fs::read(path) else { return false };
-    let Ok(Value::Object(o)) = serde_json::from_slice::<Value>(&b) else { return false };
+    let Ok(b) = std::fs::read(path) else {
+        return false;
+    };
+    let Ok(Value::Object(o)) = serde_json::from_slice::<Value>(&b) else {
+        return false;
+    };
     for (k, v) in o {
         if let Value::String(s) = v {
             into.insert(k, s);
@@ -58,7 +62,14 @@ impl Iso {
 
     /// i18n_load
     pub fn load(dir: &str, code: &str) -> Iso {
-        Self::read(dir, if Self::translated(dir, code) { code } else { "en" })
+        Self::read(
+            dir,
+            if Self::translated(dir, code) {
+                code
+            } else {
+                "en"
+            },
+        )
     }
 
     /// en.json overlaid with `code`.json, whether or not the console can draw it.
@@ -68,7 +79,10 @@ impl Iso {
         if code != "en" {
             flat_strings(&format!("{dir}/{code}.json"), &mut map);
         }
-        Iso { dir: dir.into(), map }
+        Iso {
+            dir: dir.into(),
+            map,
+        }
     }
 
     pub fn t(&self, key: &str, args: &[&str]) -> String {
@@ -96,7 +110,11 @@ fn flatten(prefix: &str, v: &Value, into: &mut HashMap<String, String>) {
     match v {
         Value::Object(o) => {
             for (k, v) in o {
-                let p = if prefix.is_empty() { k.clone() } else { format!("{prefix}.{k}") };
+                let p = if prefix.is_empty() {
+                    k.clone()
+                } else {
+                    format!("{prefix}.{k}")
+                };
                 flatten(&p, v, into);
             }
         }
@@ -116,8 +134,12 @@ impl Form {
         }
         codes.push("en");
         for c in codes {
-            let Ok(b) = std::fs::read(format!("{omarchy_i18n}/{c}/cli.json")) else { continue };
-            let Ok(v) = serde_json::from_slice::<Value>(&b) else { continue };
+            let Ok(b) = std::fs::read(format!("{omarchy_i18n}/{c}/cli.json")) else {
+                continue;
+            };
+            let Ok(v) = serde_json::from_slice::<Value>(&b) else {
+                continue;
+            };
             let mut m = HashMap::new();
             flatten("", &v, &mut m);
             cats.push(m);
@@ -126,7 +148,11 @@ impl Form {
     }
 
     pub fn t(&self, key: &str, args: &[&str]) -> String {
-        let s = self.cats.iter().find_map(|c| c.get(key)).map_or(key, |s| s.as_str());
+        let s = self
+            .cats
+            .iter()
+            .find_map(|c| c.get(key))
+            .map_or(key, |s| s.as_str());
         subst(s, args)
     }
 }
@@ -146,12 +172,20 @@ pub fn read_locales(path: &str) -> Option<Vec<Locale>> {
     match &v {
         Value::Object(o) => {
             for (code, e) in o {
-                out.push(Locale { code: code.clone(), name: s(e, "name"), english_name: s(e, "englishName") });
+                out.push(Locale {
+                    code: code.clone(),
+                    name: s(e, "name"),
+                    english_name: s(e, "englishName"),
+                });
             }
         }
         Value::Array(a) => {
             for e in a {
-                out.push(Locale { code: s(e, "code"), name: s(e, "name"), english_name: s(e, "englishName") });
+                out.push(Locale {
+                    code: s(e, "code"),
+                    name: s(e, "name"),
+                    english_name: s(e, "englishName"),
+                });
             }
         }
         _ => return None,
@@ -162,8 +196,14 @@ pub fn read_locales(path: &str) -> Option<Vec<Locale>> {
 /// The configurator's language_label: the native name where the installer is translated into
 /// it (`translated` = Iso::translated), else the English name; the code for an unknown one.
 pub fn language_label(locales: &[Locale], code: &str, translated: bool) -> String {
-    let Some(l) = locales.iter().find(|l| l.code == code) else { return code.into() };
-    if translated { l.name.clone() } else { l.english_name.clone() }
+    let Some(l) = locales.iter().find(|l| l.code == code) else {
+        return code.into();
+    };
+    if translated {
+        l.name.clone()
+    } else {
+        l.english_name.clone()
+    }
 }
 
 /// language_rows' sort key: a leading Í or Č folded, then jq's ascii_downcase.
@@ -182,7 +222,12 @@ pub fn sort_key(label: &str) -> String {
 pub fn language_rows(locales: &[Locale], iso_dir: &str, current: &str) -> Vec<(String, String)> {
     let mut rows: Vec<(String, String)> = locales
         .iter()
-        .map(|l| (language_label(locales, &l.code, Iso::translated(iso_dir, &l.code)), l.code.clone()))
+        .map(|l| {
+            (
+                language_label(locales, &l.code, Iso::translated(iso_dir, &l.code)),
+                l.code.clone(),
+            )
+        })
         .collect();
     rows.sort_by_cached_key(|(label, code)| (code != current, sort_key(label)));
     rows
