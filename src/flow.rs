@@ -21,7 +21,6 @@ use std::collections::HashMap;
 use std::ops::{Deref, DerefMut};
 use std::io::Write;
 use std::process::{exit, Command, Stdio};
-use unicode_width::UnicodeWidthStr;
 
 pub const KMSCON_SWITCH: i32 = 75;
 pub const TRY: i32 = 76;
@@ -458,14 +457,7 @@ pub fn main() -> ! {
     let presets = preset_file(&env_or("PRESET_FILE", &format!("{share}/preset.json")));
     let resume = env("resume_stage");
 
-    let logo = match std::fs::read_to_string(&f["logo"]) {
-        Ok(s) => s.trim_end_matches('\n').split('\n').map(String::from).collect::<Vec<_>>(),
-        Err(e) => {
-            eprintln!("{}: {e}", f["logo"]);
-            exit(1)
-        }
-    };
-    let logo_w = logo.iter().map(|l| UnicodeWidthStr::width(l.as_str())).max().unwrap_or(0);
+    let (logo, logo_w) = crate::load_logo(&f["logo"]);
 
     // The timezone list and the geo guess run while the visitor reads the greeter.
     let geo = std::thread::spawn(|| {
@@ -622,13 +614,8 @@ pub fn main() -> ! {
     }
 
     // The disk step: the prototype's wizard, on the same terminal.
-    let devs = crate::read_disks(&s.f["lsblk"]).unwrap_or_else(|e| quit(ui.term, 1, &format!("lsblk: {e}")));
-    let exclude = if s.f["lsblk"].is_empty() { crate::boot_disk(&devs) } else { String::new() };
-    let disks = crate::candidates(&devs, &exclude);
+    let disks = crate::disks(&s.f["lsblk"], &s.iso).unwrap_or_else(|m| quit(ui.term, 1, &m));
     let t = s.iso.clone();
-    if disks.is_empty() {
-        quit(ui.term, 1, &t.t("disk.none", &[]));
-    }
     // a deferred install always takes the whole disk
     let free = if s.a.defer_provisioning { "no".into() } else { s.f["free"].clone() };
     let mut wz = Wizard::new(t, s.f["uefi"].clone(), free, disks);

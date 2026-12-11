@@ -79,6 +79,31 @@ fn dev_from(v: &Value) -> Dev {
 
 const LSBLK_COLS: &str = "NAME,TYPE,SIZE,RM,TRAN,VENDOR,MODEL,PKNAME,FSTYPE,MOUNTPOINT,PTTYPE";
 
+/// install_disk_candidates for this machine (or `fixture`), with the message to exit on
+/// when lsblk fails or there is nothing to install to.
+fn disks(fixture: &str, t: &Iso) -> Result<Vec<Dev>, String> {
+    let devs = read_disks(fixture).map_err(|e| format!("lsblk: {e}"))?;
+    let exclude = if fixture.is_empty() { boot_disk(&devs) } else { String::new() };
+    let disks = candidates(&devs, &exclude);
+    if disks.is_empty() {
+        return Err(t.t("disk.none", &[]));
+    }
+    Ok(disks)
+}
+
+/// The logo's lines and its widest one; exits when the file can't be read.
+fn load_logo(path: &str) -> (Vec<String>, usize) {
+    let logo = match std::fs::read_to_string(path) {
+        Ok(s) => s.trim_end_matches('\n').split('\n').map(String::from).collect::<Vec<_>>(),
+        Err(e) => {
+            eprintln!("{path}: {e}");
+            exit(1)
+        }
+    };
+    let w = logo.iter().map(|l| UnicodeWidthStr::width(l.as_str())).max().unwrap_or(0);
+    (logo, w)
+}
+
 /// One lsblk run for the whole tree, where get_disk_info runs four per disk.
 fn read_disks(fixture: &str) -> Result<Vec<Dev>, String> {
     let out = if fixture.is_empty() {
@@ -588,24 +613,11 @@ fn main() {
     }
     let f = flags();
     let t = Iso::read(&f["i18n"], &f["lang"]);
-    let logo = match std::fs::read_to_string(&f["logo"]) {
-        Ok(s) => s.trim_end_matches('\n').split('\n').map(String::from).collect::<Vec<_>>(),
-        Err(e) => {
-            eprintln!("{}: {e}", f["logo"]);
-            exit(1)
-        }
-    };
-    let logo_w = logo.iter().map(|l| UnicodeWidthStr::width(l.as_str())).max().unwrap_or(0);
-    let devs = read_disks(&f["lsblk"]).unwrap_or_else(|e| {
-        eprintln!("lsblk: {e}");
+    let (logo, logo_w) = load_logo(&f["logo"]);
+    let disks = disks(&f["lsblk"], &t).unwrap_or_else(|m| {
+        eprintln!("{m}");
         exit(1)
     });
-    let exclude = if f["lsblk"].is_empty() { boot_disk(&devs) } else { String::new() };
-    let disks = candidates(&devs, &exclude);
-    if disks.is_empty() {
-        eprintln!("{}", t.t("disk.none", &[]));
-        exit(1);
-    }
 
     let mut term = open_term().unwrap_or_else(|e| {
         eprintln!("/dev/tty: {e}");
