@@ -450,6 +450,19 @@ fn abort(term: &mut Term, iso: &Iso) -> ! {
     quit(term, 1, &format!("{}\n{retry}", iso.t("abort.default", &[])))
 }
 
+/// The screens before the disk step; `main` walks them until the answers are complete.
+#[derive(Clone, Copy)]
+enum Stage {
+    Greeter,
+    Language,
+    Keyboard,
+    /// loadkeys, and the kmscon handoff (exit 75) when the language needs it
+    Console,
+    User,
+    Summary,
+    Change,
+}
+
 pub fn main() -> ! {
     let f = crate::flags();
     let share = env_or("OMARCHY_ISO_SHARE", "/usr/share/omarchy-iso");
@@ -518,76 +531,80 @@ pub fn main() -> ! {
     let mut ui = Ui { term: &mut term, logo: &logo, logo_w };
 
     let oem = env("OMARCHY_OEM") == "1";
-    if resume.is_empty() {
-        if !oem && env("OMARCHY_NO_GREETER") != "1" {
-            let try_layer = env_or("TRY_LAYER", &format!("/run/archiso/bootmnt/arch/{}/omarchy-try.sfs", std::env::consts::ARCH));
-            let mut g = Greeter {
-                tagline: s.iso.t("greeter.tagline", &[]),
-                hint: s.iso.t("greeter.hint", &[]),
-                try_: std::path::Path::new(&try_layer).exists().then(|| s.iso.t("greeter.try", &[])),
-                sel: 0,
-            };
-            let ready = env_or("OMARCHY_GREETER_READY_FILE", "/run/omarchy-iso/greeter-ready");
-            match ui.greeter(&mut g, &ready) {
-                R::Ok(false) => {}
-                R::Ok(true) => quit(ui.term, TRY, ""),
-                _ => abort(ui.term, &s.iso),
-            }
-        }
-        // language and keyboard, with Back from the keyboard to the language
-        let ask_language = !oem && s.preset("language").is_none() && s.locales.is_some();
-        loop {
-            if ask_language {
-                s.language_form(&mut ui);
-            }
-            if s.a.defer_provisioning || s.preset("keyboard").is_some() {
-                break;
-            }
-            match s.keyboard_form(&mut ui) {
-                Step::Back if ask_language => continue,
-                Step::Back | Step::Abort => abort(ui.term, &s.iso),
-                Step::Next => break,
-            }
-        }
-        if !s.a.defer_provisioning && is_console_tty() {
-            let _ = Command::new("loadkeys").args(["-q", &s.a.keyboard]).stdout(Stdio::null()).stderr(Stdio::null()).status();
-        }
-        if !s.a.defer_provisioning && s.needs_kmscon_switch() {
-            leave(ui.term);
-            s.a.resume_stage = "user".into();
-            s.a.print();
-            exit(KMSCON_SWITCH)
-        }
-    }
-
+    let ask_language = !oem && s.preset("language").is_none() && s.locales.is_some();
     let skip_summary = ["language", "keyboard", "timezone"].iter().all(|k| s.preset(k).is_some());
-    if !s.a.defer_provisioning {
-        loop {
-            match s.user_form(&mut ui) {
-                Step::Next => {}
+    let mut stage = if !resume.is_empty() {
+        Stage::User
+    } else if !oem && env("OMARCHY_NO_GREETER") != "1" {
+        Stage::Greeter
+    } else {
+        Stage::Language
+    };
+    loop {
+        stage = match stage {
+            Stage::Greeter => {
+                let try_layer = env_or("TRY_LAYER", &format!("/run/archiso/bootmnt/arch/{}/omarchy-try.sfs", std::env::consts::ARCH));
+                let mut g = Greeter {
+                    tagline: s.iso.t("greeter.tagline", &[]),
+                    hint: s.iso.t("greeter.hint", &[]),
+                    try_: std::path::Path::new(&try_layer).exists().then(|| s.iso.t("greeter.try", &[])),
+                    sel: 0,
+                };
+                let ready = env_or("OMARCHY_GREETER_READY_FILE", "/run/omarchy-iso/greeter-ready");
+                match ui.greeter(&mut g, &ready) {
+                    R::Ok(false) => Stage::Language,
+                    R::Ok(true) => quit(ui.term, TRY, ""),
+                    _ => abort(ui.term, &s.iso),
+                }
+            }
+            Stage::Language => {
+                if ask_language {
+                    s.language_form(&mut ui);
+                }
+                if s.a.defer_provisioning || s.preset("keyboard").is_some() { Stage::Console } else { Stage::Keyboard }
+            }
+            Stage::Keyboard => match s.keyboard_form(&mut ui) {
+                Step::Back if ask_language => Stage::Language,
+                Step::Next => Stage::Console,
+                _ => abort(ui.term, &s.iso),
+            },
+            Stage::Console => {
+                if !s.a.defer_provisioning && is_console_tty() {
+                    let _ = Command::new("loadkeys").args(["-q", &s.a.keyboard]).stdout(Stdio::null()).stderr(Stdio::null()).status();
+                }
+                if !s.a.defer_provisioning && s.needs_kmscon_switch() {
+                    leave(ui.term);
+                    s.a.resume_stage = "user".into();
+                    s.a.print();
+                    exit(KMSCON_SWITCH)
+                }
+                Stage::User
+            }
+            Stage::User if s.a.defer_provisioning => break,
+            // Back edits the keyboard; whatever it returns, the user form comes back
+            Stage::User => match s.user_form(&mut ui) {
+                Step::Next if skip_summary => break,
+                Step::Next => Stage::Summary,
                 Step::Back if s.preset("keyboard").is_none() => {
                     s.keyboard_form(&mut ui);
-                    continue;
+                    Stage::User
                 }
                 _ => abort(ui.term, &s.iso),
-            }
-            if skip_summary {
-                break;
-            }
-            match s.summary(&mut ui) {
+            },
+            Stage::Summary => match s.summary(&mut ui) {
                 Some(true) => break,
-                Some(false) => {
-                    if s.preset("language").is_none() && s.locales.is_some() {
-                        s.language_form(&mut ui);
-                    }
-                    if s.a.defer_provisioning {
-                        break;
-                    }
-                    if s.preset("keyboard").is_none() {
-                        s.keyboard_form(&mut ui);
-                    }
-                }
+                Some(false) => Stage::Change,
                 None => abort(ui.term, &s.iso),
+            },
+            // "change" on the summary: language, then keyboard, then the user form again
+            Stage::Change => {
+                if s.preset("language").is_none() && s.locales.is_some() {
+                    s.language_form(&mut ui);
+                }
+                if !s.a.defer_provisioning && s.preset("keyboard").is_none() {
+                    s.keyboard_form(&mut ui);
+                }
+                Stage::User
             }
         }
     }
