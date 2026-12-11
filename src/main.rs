@@ -237,6 +237,12 @@ static TTY_FD: AtomicI32 = AtomicI32::new(-1);
 static mut SAVED: Option<libc::termios> = None;
 const LEAVE_UI: &str = "\x1b[?25h\x1b[?1049l";
 
+/// Undoes open_term: cooked mode, cursor back, off the alternate screen.
+fn leave(term: &mut Term) {
+    let _ = terminal::disable_raw_mode();
+    let _ = execute!(term.backend_mut(), cursor::Show, LeaveAlternateScreen);
+}
+
 fn open_term() -> std::io::Result<Term> {
     let mut f = OpenOptions::new().read(true).write(true).open("/dev/tty")?;
     let fd = f.as_raw_fd();
@@ -607,8 +613,7 @@ fn main() {
     });
     let mut wz = Wizard::new(t, f["uefi"].clone(), f["free"].clone(), disks);
     wz.run(&mut Ui { term: &mut term, logo: &logo, logo_w });
-    let _ = terminal::disable_raw_mode();
-    let _ = execute!(term.backend_mut(), cursor::Show, LeaveAlternateScreen);
+    leave(&mut term);
     drop(term);
     match wz.done.unwrap() {
         Ok(target) => {

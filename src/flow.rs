@@ -15,8 +15,7 @@
 use crate::form::{self, UserErr};
 use crate::i18n::{self, Form, Iso, Locale};
 use crate::ui::{self, Choose, Confirm, Filter, Greeter, Input, Ui, R};
-use crate::{emit, open_term, Term, Wizard};
-use ratatui::crossterm::{cursor, execute, terminal, terminal::LeaveAlternateScreen};
+use crate::{emit, leave, open_term, Term, Wizard};
 use ratatui::style::Color;
 use std::collections::HashMap;
 use std::ops::{Deref, DerefMut};
@@ -437,15 +436,19 @@ impl Setup {
     }
 }
 
-fn leave(term: &mut Term) {
-    let _ = terminal::disable_raw_mode();
-    let _ = execute!(term.backend_mut(), cursor::Show, LeaveAlternateScreen);
+/// Gives the terminal back, then exits with `code`, printing `msg` (if any) to stderr.
+fn quit(term: &mut Term, code: i32, msg: &str) -> ! {
+    leave(term);
+    if !msg.is_empty() {
+        eprintln!("{msg}");
+    }
+    exit(code)
 }
 
-fn abort(iso: &Iso) -> ! {
-    eprintln!("{}", iso.t("abort.default", &[]));
-    eprintln!("{}", iso.t("abort.retry", &["./.automated_script.sh"]));
-    exit(1)
+/// The user gave up: abort.sh's message and exit 1.
+fn abort(term: &mut Term, iso: &Iso) -> ! {
+    let retry = iso.t("abort.retry", &["./.automated_script.sh"]);
+    quit(term, 1, &format!("{}\n{retry}", iso.t("abort.default", &[])))
 }
 
 pub fn main() -> ! {
@@ -535,14 +538,8 @@ pub fn main() -> ! {
             let ready = env_or("OMARCHY_GREETER_READY_FILE", "/run/omarchy-iso/greeter-ready");
             match ui.greeter(&mut g, &ready) {
                 R::Ok(false) => {}
-                R::Ok(true) => {
-                    leave(ui.term);
-                    exit(TRY)
-                }
-                _ => {
-                    leave(ui.term);
-                    abort(&s.iso)
-                }
+                R::Ok(true) => quit(ui.term, TRY, ""),
+                _ => abort(ui.term, &s.iso),
             }
         }
         // language and keyboard, with Back from the keyboard to the language
@@ -556,10 +553,7 @@ pub fn main() -> ! {
             }
             match s.keyboard_form(&mut ui) {
                 Step::Back if ask_language => continue,
-                Step::Back | Step::Abort => {
-                    leave(ui.term);
-                    abort(&s.iso)
-                }
+                Step::Back | Step::Abort => abort(ui.term, &s.iso),
                 Step::Next => break,
             }
         }
@@ -583,10 +577,7 @@ pub fn main() -> ! {
                     s.keyboard_form(&mut ui);
                     continue;
                 }
-                _ => {
-                    leave(ui.term);
-                    abort(&s.iso)
-                }
+                _ => abort(ui.term, &s.iso),
             }
             if skip_summary {
                 break;
@@ -604,10 +595,7 @@ pub fn main() -> ! {
                         s.keyboard_form(&mut ui);
                     }
                 }
-                None => {
-                    leave(ui.term);
-                    abort(&s.iso)
-                }
+                None => abort(ui.term, &s.iso),
             }
         }
     }
@@ -624,11 +612,8 @@ pub fn main() -> ! {
         if s.a.timezone.is_empty() {
             s.a.timezone = "UTC".into();
         }
-        s.a.password_hash = password_hash(&s.a.password).unwrap_or_else(|| {
-            leave(ui.term);
-            eprintln!("openssl passwd -6 failed");
-            exit(1)
-        });
+        s.a.password_hash =
+            password_hash(&s.a.password).unwrap_or_else(|| quit(ui.term, 1, "openssl passwd -6 failed"));
         let hw = form::hardware_name(
             &env_or("OMARCHY_DMI_DIR", "/sys/class/dmi/id"),
             &env_or("OMARCHY_DEVICE_TREE_MODEL", "/proc/device-tree/model"),
@@ -637,33 +622,27 @@ pub fn main() -> ! {
     }
 
     // The disk step: the prototype's wizard, on the same terminal.
-    let devs = crate::read_disks(&s.f["lsblk"]).unwrap_or_else(|e| {
-        leave(ui.term);
-        eprintln!("lsblk: {e}");
-        exit(1)
-    });
+    let devs = crate::read_disks(&s.f["lsblk"]).unwrap_or_else(|e| quit(ui.term, 1, &format!("lsblk: {e}")));
     let exclude = if s.f["lsblk"].is_empty() { crate::boot_disk(&devs) } else { String::new() };
     let disks = crate::candidates(&devs, &exclude);
     let t = s.iso.clone();
     if disks.is_empty() {
-        leave(ui.term);
-        eprintln!("{}", t.t("disk.none", &[]));
-        exit(1)
+        quit(ui.term, 1, &t.t("disk.none", &[]));
     }
     // a deferred install always takes the whole disk
     let free = if s.a.defer_provisioning { "no".into() } else { s.f["free"].clone() };
     let mut wz = Wizard::new(t, s.f["uefi"].clone(), free, disks);
     wz.run(&mut ui);
-    leave(ui.term);
     match wz.done.take().unwrap() {
         Ok(target) => {
+            leave(ui.term);
             s.a.disk = wz.disk.clone();
             s.a.install_target = target;
             s.a.print();
             exit(0)
         }
-        Err(1) => abort(&s.iso),
-        Err(code) => exit(code),
+        Err(1) => abort(ui.term, &s.iso),
+        Err(code) => quit(ui.term, code, ""),
     }
 }
 
