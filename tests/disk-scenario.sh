@@ -1,7 +1,7 @@
 #!/bin/bash
-# scenario.sh NAME "ARGS" KEY... : wizard-port's scenario.sh with the binary as $BIN
+# tests/disk-scenario.sh NAME "ARGS" KEY... : wizard-port's scenario.sh with the binary as $BIN
 # (default: this crate's static build). FIX=one|two picks the lsblk fixture.
-cd "$(dirname "$0")"
+cd "$(dirname "$0")/.."
 name=$1 args=$2; shift 2
 bin=${BIN:-./target/x86_64-unknown-linux-musl/release/omarchy-wizard-rs}
 out=${TMPDIR:-/tmp}/wr-$name.out
