@@ -9,12 +9,6 @@ use std::path::Path;
 
 use serde_json::Value;
 
-pub const CONSOLE_LANGUAGES: &[&str] = &[
-    "bg", "ca", "cs", "da", "de", "el", "en", "es-MX", "et", "fi", "fil", "fr", "ga", "hr", "hu",
-    "id", "is", "it", "lt", "lv", "ms", "nl", "no", "pl", "pt", "pt-BR", "ro", "ru", "sk", "sl",
-    "sr", "sv", "sw", "tr", "uk", "uz",
-];
-
 /// `^[a-z]{2,3}(-[A-Z]{2})?$`
 pub fn code_ok(code: &str) -> bool {
     let (base, region) = match code.split_once('-') {
@@ -89,32 +83,6 @@ pub fn subst(s: &str, args: &[&str]) -> String {
         s = s.replace(&format!("%{}", i + 1), a);
     }
     s
-}
-
-/// i18n.sh's display_width: one column a char, two for the listed wide ranges.
-pub fn display_width(s: &str) -> usize {
-    const WIDE: &[(u32, u32)] = &[
-        (0x1100, 0x115F),
-        (0x2E80, 0x3029),
-        (0x3030, 0x303E),
-        (0x3040, 0x3098),
-        (0x309B, 0xA4CF),
-        (0xAC00, 0xD7A3),
-        (0xF900, 0xFAFF),
-        (0xFE10, 0xFE19),
-        (0xFE30, 0xFE4F),
-        (0xFF00, 0xFF60),
-        (0xFFE0, 0xFFE6),
-        (0x1F300, 0x1F64F),
-        (0x1F900, 0x1F9FF),
-        (0x20000, 0x3FFFD),
-    ];
-    s.chars()
-        .map(|c| {
-            let c = c as u32;
-            if WIDE.iter().any(|&(a, b)| (a..=b).contains(&c)) { 2 } else { 1 }
-        })
-        .sum()
 }
 
 /// setup-form.sh's form_text catalogs: the form language's cli.json, then en's.
@@ -232,14 +200,6 @@ mod tests {
         for bad in ["", "e", "engl", "EN", "pt-br", "pt-BRA", "pt_BR", "../x"] {
             assert!(!code_ok(bad), "{bad}");
         }
-    }
-
-    #[test]
-    fn widths() {
-        assert_eq!(display_width("abc"), 3);
-        assert_eq!(display_width("日本語"), 6);
-        assert_eq!(display_width("한국"), 4);
-        assert_eq!(display_width("Ærø"), 3);
     }
 
     #[test]
