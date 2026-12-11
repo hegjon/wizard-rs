@@ -15,20 +15,18 @@ mod i18n;
 mod ui;
 mod flow;
 
+use ui::{Ui, R};
+
 use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
 use std::os::fd::AsRawFd;
 use std::process::{exit, Command};
 use std::sync::atomic::{AtomicI32, Ordering};
 
-use ratatui::crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::crossterm::terminal::{self, EnterAlternateScreen, LeaveAlternateScreen};
 use ratatui::crossterm::{cursor, execute};
-use ratatui::layout::{Constraint, Flex, Layout, Rect};
-use ratatui::prelude::{CrosstermBackend, Frame, Terminal};
-use ratatui::style::{Color, Style};
-use ratatui::text::Line;
-use ratatui::widgets::{HighlightSpacing, List, ListItem, ListState, Paragraph};
+use ratatui::prelude::{CrosstermBackend, Terminal};
+use ratatui::style::Color;
 use serde_json::Value;
 use unicode_width::UnicodeWidthStr;
 
@@ -314,45 +312,6 @@ extern "C" fn on_signal(sig: libc::c_int) {
     unsafe { libc::_exit(128 + sig) };
 }
 
-#[derive(Debug, PartialEq)]
-enum Key {
-    Up,
-    Down,
-    Left,
-    Right,
-    Home,
-    End,
-    Enter,
-    Esc,
-    CtrlC,
-    Yes,
-    No,
-    Toggle,
-}
-
-fn key_of(e: &KeyEvent) -> Option<Key> {
-    if e.kind != KeyEventKind::Press {
-        return None;
-    }
-    if e.modifiers.contains(KeyModifiers::CONTROL) {
-        return matches!(e.code, KeyCode::Char('c')).then_some(Key::CtrlC);
-    }
-    Some(match e.code {
-        KeyCode::Up | KeyCode::Char('k') => Key::Up,
-        KeyCode::Down | KeyCode::Char('j') => Key::Down,
-        KeyCode::Left | KeyCode::Char('h') => Key::Left,
-        KeyCode::Right | KeyCode::Char('l') => Key::Right,
-        KeyCode::Home | KeyCode::Char('g') => Key::Home,
-        KeyCode::End | KeyCode::Char('G') => Key::End,
-        KeyCode::Enter => Key::Enter,
-        KeyCode::Esc => Key::Esc,
-        KeyCode::Tab => Key::Toggle,
-        KeyCode::Char('y' | 'Y') => Key::Yes,
-        KeyCode::Char('n' | 'N') => Key::No,
-        _ => return None,
-    })
-}
-
 // ---------------------------------------------------------------- screens
 
 #[derive(Clone, Copy, PartialEq)]
@@ -362,44 +321,25 @@ enum Scr {
     Confirm,
 }
 
+/// A disk screen's prompt: a list (with each item's value) or the overwrite confirm.
 enum Widget {
-    Select { title: String, opts: Vec<(String, String)>, cur: usize },
-    Confirm { title: String, yes: String, no: String, val: bool },
+    Select(ui::Choose, Vec<String>),
+    Confirm(ui::Confirm),
 }
 
 struct Wizard {
     t: Catalog,
-    logo: Vec<String>,
-    logo_w: usize,
     uefi: String,
     free: String,
     disks: Vec<Dev>,
     only: bool,
     scr: Scr,
-    intro: String,
-    notes: Vec<String>,
+    intro: Vec<(String, Color)>, // the text above the prompt, blank-line separated
     w: Widget,
     disk: String,
     mode: String,
     mode_ask: bool,
     done: Option<Result<String, i32>>, // Ok(install_target) | Err(exit code)
-}
-
-/// Flex::Center, but an odd leftover column goes right (lipgloss/gum rounding, so screens match
-/// the bash configurator's column for column). `spacing` sits between and after the items.
-fn center(area: Rect, items: &[Constraint], spacing: u16) -> Vec<Rect> {
-    let used: u16 = items
-        .iter()
-        .map(|c| if let Constraint::Length(n) = c { *n + spacing } else { 0 })
-        .sum();
-    let odd = area.width.saturating_sub(used) % 2;
-    let mut cs = items.to_vec();
-    cs.push(Constraint::Length(spacing)); // the last item's margin
-    let r = Layout::horizontal(cs)
-        .spacing(spacing)
-        .flex(Flex::Center)
-        .split(Rect { width: area.width - odd, ..area });
-    r[..items.len()].to_vec()
 }
 
 /// Word wrap to `w` columns (huh wraps titles to the form width).
@@ -436,9 +376,35 @@ fn truncate(s: &str, w: usize) -> String {
 }
 
 impl Wizard {
+    fn new(t: Catalog, uefi: String, free: String, disks: Vec<Dev>) -> Wizard {
+        Wizard {
+            t,
+            uefi,
+            free,
+            disks,
+            only: false,
+            scr: Scr::Disk,
+            intro: vec![],
+            w: Widget::Select(ui::Choose::new(String::new(), vec![], 0, 0), vec![]),
+            disk: String::new(),
+            mode: String::new(),
+            mode_ask: false,
+            done: None,
+        }
+    }
+
+    /// One paragraph of text and a blank line above the prompt.
+    fn say(&mut self, text: String) {
+        self.intro = vec![(text, ui::NORMAL), (String::new(), ui::NORMAL)];
+    }
+
+    /// A huh-style list: the cursor stops at the ends.
     fn select(&mut self, title: String, opts: Vec<(String, String)>, value: &str) {
         let cur = opts.iter().position(|o| o.1 == value).unwrap_or(0);
-        self.w = Widget::Select { title, opts, cur };
+        let (labels, values) = opts.into_iter().unzip();
+        let mut c = ui::Choose::new(title, labels, cur, usize::MAX);
+        c.gum = false;
+        self.w = Widget::Select(c, values);
     }
 
     /// disk_form: skipped (only_disk) with one candidate.
@@ -449,8 +415,7 @@ impl Wizard {
             return self.to_mode_or_confirm();
         }
         self.scr = Scr::Disk;
-        self.intro = self.t.t("disk.intro", &[]);
-        self.notes.clear();
+        self.say(self.t.t("disk.intro", &[]));
         let opts = self.disks.iter().map(|d| (disk_info(d), d.name.clone())).collect();
         let (title, cur) = (self.t.t("disk.header", &[]), self.disk.clone());
         self.select(title, opts, &cur);
@@ -485,8 +450,7 @@ impl Wizard {
         let opts = choices.iter().map(|c| (label(c), c.to_string())).collect();
         self.mode_ask = true;
         self.scr = Scr::Mode;
-        self.intro = self.t.t("mode.intro", &[]);
-        self.notes.clear();
+        self.say(self.t.t("mode.intro", &[]));
         let title = self.t.t("mode.header", &[&self.disk]);
         self.select(title, opts, "full_disk");
     }
@@ -494,14 +458,14 @@ impl Wizard {
     fn to_confirm(&mut self) {
         let d = self.disks.iter().find(|d| d.name == self.disk).cloned().unwrap_or_default();
         self.scr = Scr::Confirm;
-        self.intro.clear();
-        self.notes = vec![self.t.t("overwrite.warning", &[])];
-        self.w = Widget::Confirm {
-            title: self.t.t("overwrite.prompt", &[&disk_info(&d)]),
-            yes: self.t.t("install.yes", &[]),
-            no: self.t.t("common.change", &[]),
-            val: true,
-        };
+        self.say(self.t.t("overwrite.warning", &[]));
+        let mut c = ui::Confirm::new(
+            self.t.t("overwrite.prompt", &[&disk_info(&d)]),
+            self.t.t("install.yes", &[]),
+            self.t.t("common.change", &[]),
+        );
+        c.center = true;
+        self.w = Widget::Confirm(c);
     }
 
     /// Esc: the disk list asks again; the mode picker goes back to the disk list
@@ -513,24 +477,12 @@ impl Wizard {
                 self.mode = "other_disk".into();
                 self.after_mode()
             }
-            Scr::Confirm => {
-                if let Widget::Confirm { val, .. } = &mut self.w {
-                    *val = false;
-                }
-                self.next()
-            }
+            Scr::Confirm => self.next(String::new(), false),
         }
     }
 
-    fn value(&self) -> (String, bool) {
-        match &self.w {
-            Widget::Select { opts, cur, .. } => (opts[*cur].1.clone(), false),
-            Widget::Confirm { val, .. } => (String::new(), *val),
-        }
-    }
-
-    fn next(&mut self) {
-        let (v, yes) = self.value();
+    /// Enter: `v` is the list's value, `yes` the confirm's answer.
+    fn next(&mut self, v: String, yes: bool) {
         match self.scr {
             Scr::Disk => {
                 self.disk = v;
@@ -556,112 +508,18 @@ impl Wizard {
         }
     }
 
-    fn key(&mut self, k: Key) {
-        match k {
-            Key::CtrlC => return self.done = Some(Err(130)),
-            Key::Esc => return self.back(),
-            Key::Enter => return self.next(),
-            _ => {}
-        }
-        match &mut self.w {
-            Widget::Select { opts, cur, .. } => match k {
-                Key::Up => *cur = cur.saturating_sub(1),
-                Key::Down => *cur = (*cur + 1).min(opts.len() - 1),
-                Key::Home => *cur = 0,
-                Key::End => *cur = opts.len() - 1,
-                _ => {}
-            },
-            Widget::Confirm { val, .. } => match k {
-                Key::Left | Key::Right | Key::Toggle => *val = !*val,
-                Key::Yes => {
-                    *val = true;
-                    self.next()
-                }
-                Key::No => {
-                    *val = false;
-                    self.next()
-                }
-                _ => {}
-            },
-        }
-    }
-
-    /// The configurator's screen as ratatui layouts. Horizontally: a column that starts where the
-    /// centred logo starts and runs to the right edge (draw_screen's left padding). Vertically:
-    /// blank, logo, blank, intro, notes, widget, each a fixed-height row.
-    fn draw(&self, fr: &mut Frame) {
-        let area = fr.area();
-        let logo_box = center(area, &[Constraint::Length(self.logo_w as u16)], 0)[0];
-        let [_, col] = Layout::horizontal([Constraint::Length(logo_box.x - area.x), Constraint::Fill(1)])
-            .areas(area);
-        let fw = (col.width as usize).max(10);
-
-        let intro: Vec<Line> = if self.intro.is_empty() { vec![] } else { vec![Line::raw(self.intro.clone())] };
-        let notes: Vec<Vec<Line>> =
-            self.notes.iter().map(|n| wrap(n, fw).into_iter().map(Line::raw).collect()).collect();
-        let gap = |v: &[Line]| if v.is_empty() { 0 } else { v.len() as u16 + 1 };
-
-        let mut rows = vec![
-            Constraint::Length(1),
-            Constraint::Length(self.logo.len() as u16),
-            Constraint::Length(1),
-            Constraint::Length(gap(&intro)),
-        ];
-        rows.extend(notes.iter().map(|n| Constraint::Length(gap(n))));
-        rows.push(Constraint::Fill(1));
-        let r = Layout::vertical(rows).split(col);
-
-        let green = Style::new().fg(Color::Green);
-        fr.render_widget(Paragraph::new(self.logo.iter().map(|s| Line::styled(s.clone(), green)).collect::<Vec<_>>()), r[1]);
-        fr.render_widget(Paragraph::new(intro), r[3]);
-        for (i, n) in notes.into_iter().enumerate() {
-            fr.render_widget(Paragraph::new(n), r[4 + i]);
-        }
-        let body = r[r.len() - 1];
-
-        match &self.w {
-            // gum choose's look: header 99, cursor and selected item 212
-            Widget::Select { title, opts, cur } => {
-                let head: Vec<Line> = wrap(title, fw)
-                    .into_iter()
-                    .map(|t| Line::styled(t, Style::new().fg(Color::Indexed(99))))
-                    .collect();
-                let [h, list] =
-                    Layout::vertical([Constraint::Length(head.len() as u16), Constraint::Fill(1)]).areas(body);
-                fr.render_widget(Paragraph::new(head), h);
-                let items: Vec<ListItem> =
-                    opts.iter().map(|(label, _)| ListItem::new(truncate(label, fw.saturating_sub(2)))).collect();
-                let list_w = List::new(items)
-                    .highlight_symbol("> ")
-                    .highlight_spacing(HighlightSpacing::Always)
-                    .highlight_style(Style::new().fg(Color::Indexed(212)));
-                fr.render_stateful_widget(list_w, list, &mut ListState::default().with_selected(Some(*cur)));
-            }
-            // GUM_CONFIRM_*: prompt 6, selected 0 on 2, unselected 7 on 0, padding 0 3, margin 1;
-            // the button row centred under the prompt, as gum/huh do
-            Widget::Confirm { title, yes, no, val } => {
-                let tl = wrap(title, fw);
-                let tw = tl.iter().map(|t| UnicodeWidthStr::width(t.as_str())).max().unwrap_or(0) as u16;
-                let [prompt, _, buttons] = Layout::vertical([
-                    Constraint::Length(tl.len() as u16),
-                    Constraint::Length(1),
-                    Constraint::Length(1),
-                ])
-                .areas(body);
-                fr.render_widget(
-                    Paragraph::new(tl.into_iter().map(|t| Line::styled(t, Style::new().fg(Color::Cyan))).collect::<Vec<_>>()),
-                    prompt,
-                );
-                let bw = |s: &str| UnicodeWidthStr::width(s) as u16 + 6;
-                let row = Rect { width: tw.min(buttons.width), ..buttons };
-                // each button has margin-right 1; the pair is centred under the prompt
-                let [y, n] = center(row, &[Constraint::Length(bw(yes)), Constraint::Length(bw(no))], 1)[..]
-                else { unreachable!() };
-                let st = |on: bool| {
-                    if on { Style::new().fg(Color::Black).bg(Color::Green) } else { Style::new().fg(Color::Gray).bg(Color::Black) }
-                };
-                fr.render_widget(Paragraph::new(format!("   {yes}   ")).style(st(*val)), y);
-                fr.render_widget(Paragraph::new(format!("   {no}   ")).style(st(!*val)), n);
+    /// Run the screens from the disk list until one of them finishes the wizard; Ctrl+C is exit 130.
+    fn run(&mut self, ui: &mut Ui) {
+        self.to_disk();
+        while self.done.is_none() {
+            let r = match &mut self.w {
+                Widget::Select(c, values) => ui.run(&self.intro, c).map(|i| (values[i].clone(), false)),
+                Widget::Confirm(c) => ui.run(&self.intro, c).map(|yes| (String::new(), yes)),
+            };
+            match r {
+                R::Ok((v, yes)) => self.next(v, yes),
+                R::Back => self.back(),
+                R::Sig => self.done = Some(Err(130)),
             }
         }
     }
@@ -745,27 +603,6 @@ fn emit_main(target: &str) -> ! {
     exit(0)
 }
 
-/// Run the disk/mode/confirm screens until `wz.done` is set.
-fn disk_loop(term: &mut Term, wz: &mut Wizard) {
-    while wz.done.is_none() {
-        // draw() re-reads the size first, so a console that grows (late KMS) gets a full repaint
-        if let Err(e) = term.draw(|fr| wz.draw(fr)) {
-            wz.done = Some(Err(1));
-            eprintln!("draw: {e}");
-            break;
-        }
-        match event::read() {
-            Ok(Event::Key(k)) => {
-                if let Some(k) = key_of(&k) {
-                    wz.key(k)
-                }
-            }
-            Ok(_) => {} // resize, focus: redraw
-            Err(_) => wz.done = Some(Err(1)), // tty gone
-        }
-    }
-}
-
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.get(1).map(String::as_str) == Some("emit") {
@@ -799,25 +636,8 @@ fn main() {
         eprintln!("/dev/tty: {e}");
         exit(1)
     });
-    let mut wz = Wizard {
-        t,
-        logo,
-        logo_w,
-        uefi: f["uefi"].clone(),
-        free: f["free"].clone(),
-        disks,
-        only: false,
-        scr: Scr::Disk,
-        intro: String::new(),
-        notes: vec![],
-        w: Widget::Select { title: String::new(), opts: vec![], cur: 0 },
-        disk: String::new(),
-        mode: String::new(),
-        mode_ask: false,
-        done: None,
-    };
-    wz.to_disk();
-    disk_loop(&mut term, &mut wz);
+    let mut wz = Wizard::new(t, f["uefi"].clone(), f["free"].clone(), disks);
+    wz.run(&mut Ui { term: &mut term, logo: &logo, logo_w });
     let _ = terminal::disable_raw_mode();
     let _ = execute!(term.backend_mut(), cursor::Show, LeaveAlternateScreen);
     drop(term);
@@ -863,13 +683,5 @@ mod tests {
         assert!(is_mmc_aux("/dev/mmcblk0boot0"));
         assert!(is_mmc_aux("/dev/mmcblk0rpmb"));
         assert!(!is_mmc_aux("/dev/mmcblk0"));
-    }
-
-    #[test]
-    fn keymap() {
-        let k = |c, m| key_of(&KeyEvent::new(c, m));
-        assert_eq!(k(KeyCode::Char('c'), KeyModifiers::CONTROL), Some(Key::CtrlC));
-        assert_eq!(k(KeyCode::Char('j'), KeyModifiers::NONE), Some(Key::Down));
-        assert_eq!(k(KeyCode::Esc, KeyModifiers::NONE), Some(Key::Esc));
     }
 }

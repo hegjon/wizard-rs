@@ -4,7 +4,7 @@
 
 use crate::{truncate, wrap, Term};
 use ratatui::crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
-use ratatui::layout::{Alignment, Constraint, Layout, Rect};
+use ratatui::layout::{Alignment, Constraint, Flex, Layout, Rect};
 use ratatui::prelude::Frame;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -29,6 +29,16 @@ pub enum R<T> {
     Ok(T),
     Back,
     Sig,
+}
+
+impl<T> R<T> {
+    pub fn map<U>(self, f: impl FnOnce(T) -> U) -> R<U> {
+        match self {
+            R::Ok(v) => R::Ok(f(v)),
+            R::Back => R::Back,
+            R::Sig => R::Sig,
+        }
+    }
 }
 
 pub trait Prompt {
@@ -222,21 +232,24 @@ fn item_line(s: &str, on: bool, fw: usize) -> Line<'static> {
     }
 }
 
-/// Up and Down move through `n` items, wrapping as gum does.
-fn step(cur: &mut usize, n: usize, k: &KeyEvent, letters: bool) -> bool {
+/// Up and Down move through `n` items. `gum` wraps at the ends and adds paging and Ctrl+N/P;
+/// without it the cursor stops at the ends (the disk screens' huh select).
+fn step(cur: &mut usize, n: usize, k: &KeyEvent, letters: bool, gum: bool) -> bool {
     if n == 0 {
         return false;
     }
     let c = |ch| letters && typed(k) == Some(ch);
+    let up = |cur: &mut usize| *cur = if gum { (*cur + n - 1) % n } else { cur.saturating_sub(1) };
+    let down = |cur: &mut usize| *cur = if gum { (*cur + 1) % n } else { (*cur + 1).min(n - 1) };
     match k.code {
-        KeyCode::Up => *cur = (*cur + n - 1) % n,
-        KeyCode::Down => *cur = (*cur + 1) % n,
+        KeyCode::Up => up(cur),
+        KeyCode::Down => down(cur),
         KeyCode::Home => *cur = 0,
         KeyCode::End => *cur = n - 1,
-        KeyCode::PageUp => *cur = cur.saturating_sub(10),
-        KeyCode::PageDown => *cur = (*cur + 10).min(n - 1),
-        _ if c('k') || ctrl(k, 'p') => *cur = (*cur + n - 1) % n,
-        _ if c('j') || ctrl(k, 'n') => *cur = (*cur + 1) % n,
+        KeyCode::PageUp if gum => *cur = cur.saturating_sub(10),
+        KeyCode::PageDown if gum => *cur = (*cur + 10).min(n - 1),
+        _ if c('k') || gum && ctrl(k, 'p') => up(cur),
+        _ if c('j') || gum && ctrl(k, 'n') => down(cur),
         _ if c('g') => *cur = 0,
         _ if c('G') => *cur = n - 1,
         _ => return false,
@@ -249,13 +262,15 @@ pub struct Choose {
     pub items: Vec<String>,
     pub cur: usize,
     pub rows: usize,
+    /// gum's keys (see `step`); off for the disk screens.
+    pub gum: bool,
     off: usize,
 }
 
 impl Choose {
     pub fn new(header: String, items: Vec<String>, cur: usize, rows: usize) -> Choose {
         let cur = cur.min(items.len().saturating_sub(1));
-        Choose { header, items, cur, rows, off: 0 }
+        Choose { header, items, cur, rows, gum: true, off: 0 }
     }
 }
 
@@ -278,7 +293,7 @@ impl Prompt for Choose {
             KeyCode::Enter if !self.items.is_empty() => Some(R::Ok(self.cur)),
             KeyCode::Esc => Some(R::Back),
             _ => {
-                step(&mut self.cur, self.items.len(), k, true);
+                step(&mut self.cur, self.items.len(), k, true, self.gum);
                 None
             }
         }
@@ -391,11 +406,11 @@ impl Prompt for Filter {
             }
             _ => {
                 let n = self.hits.len();
-                if !step(&mut self.cur, n, k, false) {
+                if !step(&mut self.cur, n, k, false, true) {
                     if ctrl(k, 'k') {
-                        step(&mut self.cur, n, &KeyEvent::new(KeyCode::Up, KeyModifiers::NONE), false);
+                        step(&mut self.cur, n, &KeyEvent::new(KeyCode::Up, KeyModifiers::NONE), false, true);
                     } else if ctrl(k, 'j') {
-                        step(&mut self.cur, n, &KeyEvent::new(KeyCode::Down, KeyModifiers::NONE), false);
+                        step(&mut self.cur, n, &KeyEvent::new(KeyCode::Down, KeyModifiers::NONE), false, true);
                     }
                 }
             }
@@ -517,36 +532,73 @@ pub struct Confirm {
     pub no: String,
     pub val: bool,
     pub table: Vec<String>,
+    /// The buttons centred under the prompt (gum, the disk overwrite confirm) rather than from
+    /// the left edge (the setup form's confirms).
+    pub center: bool,
 }
 
 impl Confirm {
     pub fn new(prompt: String, yes: String, no: String) -> Confirm {
-        Confirm { prompt, yes, no, val: true, table: vec![] }
+        Confirm { prompt, yes, no, val: true, table: vec![], center: false }
     }
+}
+
+/// Flex::Center, but an odd leftover column goes right (lipgloss/gum rounding, so screens match
+/// the bash configurator's column for column). `spacing` sits between and after the items.
+fn center(area: Rect, items: &[Constraint], spacing: u16) -> Vec<Rect> {
+    let used: u16 = items
+        .iter()
+        .map(|c| if let Constraint::Length(n) = c { *n + spacing } else { 0 })
+        .sum();
+    let odd = area.width.saturating_sub(used) % 2;
+    let mut cs = items.to_vec();
+    cs.push(Constraint::Length(spacing)); // the last item's margin
+    let r = Layout::horizontal(cs)
+        .spacing(spacing)
+        .flex(Flex::Center)
+        .split(Rect { width: area.width - odd, ..area });
+    r[..items.len()].to_vec()
 }
 
 impl Prompt for Confirm {
     type Out = bool;
 
+    /// gum confirm: the prompt, a blank line and the buttons.
     fn render(&mut self, fr: &mut Frame, a: Rect) {
         let fw = a.width.max(10) as usize;
         let mut lines: Vec<Line> = self.table.iter().map(|l| Line::raw(l.clone())).collect();
         if !lines.is_empty() {
             lines.push(Line::raw(""));
         }
-        for l in wrap(&self.prompt, fw) {
-            lines.push(Line::styled(l, Style::new().fg(Color::Indexed(6))));
-        }
-        lines.push(Line::raw(""));
-        let on = Style::new().fg(Color::Indexed(0)).bg(Color::Indexed(2));
-        let off = Style::new().fg(Color::Indexed(7)).bg(Color::Indexed(0));
-        let button = |s: &str, sel: bool| Span::styled(format!("   {s}   "), if sel { on } else { off });
-        lines.push(Line::from(vec![
-            button(&self.yes, self.val),
-            Span::raw("  "),
-            button(&self.no, !self.val),
-        ]));
-        fr.render_widget(Paragraph::new(lines), a);
+        let prompt = wrap(&self.prompt, fw);
+        let tw = prompt.iter().map(|l| width(l)).max().unwrap_or(0) as u16;
+        // GUM_CONFIRM_*: prompt 6, selected 0 on 2, unselected 7 on 0, padding 0 3, margin 1
+        lines.extend(prompt.into_iter().map(|l| Line::styled(l, Style::new().fg(Color::Cyan))));
+        let bw = |s: &str| width(s) as u16 + 6;
+        let (yw, nw) = (bw(&self.yes), bw(&self.no));
+        let r = if self.center {
+            // short of rows, the prompt gives way rather than the buttons; margin-right 1 on
+            // each button and the pair centred under the prompt
+            let [text, _, row] =
+                Layout::vertical([Constraint::Length(lines.len() as u16), Constraint::Length(1), Constraint::Length(1)])
+                    .areas(a);
+            fr.render_widget(Paragraph::new(lines), text);
+            center(Rect { width: tw.min(row.width), ..row }, &[Constraint::Length(yw), Constraint::Length(nw)], 1)
+        } else {
+            // one block from the top: short of rows, the buttons are clipped first
+            let y = a.y + lines.len() as u16 + 1;
+            fr.render_widget(Paragraph::new(lines), a);
+            if y >= a.bottom() {
+                return;
+            }
+            let row = Rect { y, height: 1, ..a };
+            Layout::horizontal([Constraint::Length(yw), Constraint::Length(nw)]).spacing(2).split(row).to_vec()
+        };
+        let st = |on: bool| {
+            if on { Style::new().fg(Color::Black).bg(Color::Green) } else { Style::new().fg(Color::Gray).bg(Color::Black) }
+        };
+        fr.render_widget(Paragraph::new(format!("   {}   ", self.yes)).style(st(self.val)), r[0]);
+        fr.render_widget(Paragraph::new(format!("   {}   ", self.no)).style(st(!self.val)), r[1]);
     }
 
     fn key(&mut self, k: &KeyEvent) -> Option<R<bool>> {
@@ -612,6 +664,23 @@ mod tests {
         assert_eq!(c.key(&press(KeyCode::Enter)), Some(R::Ok(false)));
         assert_eq!(c.key(&press(KeyCode::Char('y'))), Some(R::Ok(true)));
         assert_eq!(c.key(&press(KeyCode::Esc)), Some(R::Ok(false)));
+    }
+
+    #[test]
+    fn choose_keys_gum_or_not() {
+        let mut c = Choose::new("?".into(), vec!["a".into(), "b".into()], 0, 5);
+        c.key(&press(KeyCode::Up));
+        assert_eq!(c.cur, 1);
+        c.gum = false;
+        c.key(&press(KeyCode::Char('j')));
+        assert_eq!(c.cur, 1);
+        c.key(&press(KeyCode::PageUp));
+        c.key(&KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL));
+        assert_eq!(c.cur, 1);
+        c.key(&press(KeyCode::Char('k')));
+        c.key(&press(KeyCode::Up));
+        assert_eq!(c.cur, 0);
+        assert_eq!(c.key(&press(KeyCode::Esc)), Some(R::Back));
     }
 
     #[test]

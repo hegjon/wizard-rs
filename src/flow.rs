@@ -15,7 +15,7 @@
 use crate::form::{self, UserErr};
 use crate::i18n::{self, Form, Iso, Locale};
 use crate::ui::{self, Choose, Confirm, Filter, Greeter, Input, Ui, R};
-use crate::{open_term, Catalog, Scr, Term, Widget, Wizard};
+use crate::{open_term, Catalog, Term, Wizard};
 use ratatui::crossterm::{cursor, execute, terminal, terminal::LeaveAlternateScreen};
 use ratatui::style::Color;
 use std::collections::HashMap;
@@ -644,26 +644,10 @@ pub fn main() -> ! {
         eprintln!("{}", t.t("disk.none", &[]));
         exit(1)
     }
-    let mut wz = Wizard {
-        t,
-        logo: logo.clone(),
-        logo_w,
-        uefi: s.f["uefi"].clone(),
-        // a deferred install always takes the whole disk
-        free: if s.a.defer { "no".into() } else { s.f["free"].clone() },
-        disks,
-        only: false,
-        scr: Scr::Disk,
-        intro: String::new(),
-        notes: vec![],
-        w: Widget::Select { title: String::new(), opts: vec![], cur: 0 },
-        disk: String::new(),
-        mode: String::new(),
-        mode_ask: false,
-        done: None,
-    };
-    wz.to_disk();
-    crate::disk_loop(ui.term, &mut wz);
+    // a deferred install always takes the whole disk
+    let free = if s.a.defer { "no".into() } else { s.f["free"].clone() };
+    let mut wz = Wizard::new(t, s.f["uefi"].clone(), free, disks);
+    wz.run(&mut ui);
     leave(ui.term);
     match wz.done.take().unwrap() {
         Ok(target) => {
