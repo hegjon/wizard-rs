@@ -15,10 +15,11 @@
 use crate::form::{self, UserErr};
 use crate::i18n::{self, Form, Iso, Locale};
 use crate::ui::{self, Choose, Confirm, Filter, Greeter, Input, Ui, R};
-use crate::{open_term, Term, Wizard};
+use crate::{emit, open_term, Term, Wizard};
 use ratatui::crossterm::{cursor, execute, terminal, terminal::LeaveAlternateScreen};
 use ratatui::style::Color;
 use std::collections::HashMap;
+use std::ops::{Deref, DerefMut};
 use std::io::Write;
 use std::process::{exit, Command, Stdio};
 use unicode_width::UnicodeWidthStr;
@@ -121,22 +122,26 @@ fn is_console_tty() -> bool {
     name.starts_with("/dev/tty")
 }
 
+/// The prompts' answers plus where to install and where a kmscon restart picks up.
 #[derive(Default)]
 struct Answers {
-    language: String,
-    keyboard: String,
-    keyboard_label: String,
-    keyboard_input_method: String,
-    keyboard_xkb_layout: String,
-    defer: bool,
-    timezone: String,
-    username: String,
-    password: String,
-    password_hash: String,
-    hostname: String,
+    a: emit::Answers,
     disk: String,
     install_target: String,
     resume_stage: String,
+}
+
+impl Deref for Answers {
+    type Target = emit::Answers;
+    fn deref(&self) -> &emit::Answers {
+        &self.a
+    }
+}
+
+impl DerefMut for Answers {
+    fn deref_mut(&mut self) -> &mut emit::Answers {
+        &mut self.a
+    }
 }
 
 impl Answers {
@@ -147,7 +152,7 @@ impl Answers {
             ("keyboard_label", &self.keyboard_label),
             ("keyboard_input_method", &self.keyboard_input_method),
             ("keyboard_xkb_layout", &self.keyboard_xkb_layout),
-            ("defer_provisioning", &self.defer.to_string()),
+            ("defer_provisioning", &self.defer_provisioning.to_string()),
             ("timezone", &self.timezone),
             ("username", &self.username),
             ("password", &self.password),
@@ -253,7 +258,7 @@ impl Setup {
                     return Step::Next;
                 }
                 R::Sig if self.owner(ui) => {
-                    self.a.defer = true;
+                    self.a.defer_provisioning = true;
                     return Step::Next;
                 }
                 _ => {}
@@ -490,18 +495,19 @@ pub fn main() -> ! {
     };
     s.a.language = s.preset("language").unwrap_or("en").to_string();
     if resume == "user" {
+        let a = &mut s.a.a;
         for (k, v) in [
-            ("language", &mut s.a.language),
-            ("keyboard", &mut s.a.keyboard),
-            ("keyboard_label", &mut s.a.keyboard_label),
-            ("keyboard_input_method", &mut s.a.keyboard_input_method),
-            ("keyboard_xkb_layout", &mut s.a.keyboard_xkb_layout),
+            ("language", &mut a.language),
+            ("keyboard", &mut a.keyboard),
+            ("keyboard_label", &mut a.keyboard_label),
+            ("keyboard_input_method", &mut a.keyboard_input_method),
+            ("keyboard_xkb_layout", &mut a.keyboard_xkb_layout),
         ] {
             if let Ok(e) = std::env::var(k) {
                 *v = e;
             }
         }
-        s.a.defer = env("defer_provisioning") == "true";
+        s.a.defer_provisioning = env("defer_provisioning") == "true";
     }
     s.load_language();
     if let Some(label) = s.preset("keyboard").map(str::to_string) {
@@ -545,7 +551,7 @@ pub fn main() -> ! {
             if ask_language {
                 s.language_form(&mut ui);
             }
-            if s.a.defer || s.preset("keyboard").is_some() {
+            if s.a.defer_provisioning || s.preset("keyboard").is_some() {
                 break;
             }
             match s.keyboard_form(&mut ui) {
@@ -557,10 +563,10 @@ pub fn main() -> ! {
                 Step::Next => break,
             }
         }
-        if !s.a.defer && is_console_tty() {
+        if !s.a.defer_provisioning && is_console_tty() {
             let _ = Command::new("loadkeys").args(["-q", &s.a.keyboard]).stdout(Stdio::null()).stderr(Stdio::null()).status();
         }
-        if !s.a.defer && s.needs_kmscon_switch() {
+        if !s.a.defer_provisioning && s.needs_kmscon_switch() {
             leave(ui.term);
             s.a.resume_stage = "user".into();
             s.a.print();
@@ -569,7 +575,7 @@ pub fn main() -> ! {
     }
 
     let skip_summary = ["language", "keyboard", "timezone"].iter().all(|k| s.preset(k).is_some());
-    if !s.a.defer {
+    if !s.a.defer_provisioning {
         loop {
             match s.user_form(&mut ui) {
                 Step::Next => {}
@@ -591,7 +597,7 @@ pub fn main() -> ! {
                     if s.preset("language").is_none() && s.locales.is_some() {
                         s.language_form(&mut ui);
                     }
-                    if s.a.defer {
+                    if s.a.defer_provisioning {
                         break;
                     }
                     if s.preset("keyboard").is_none() {
@@ -605,7 +611,7 @@ pub fn main() -> ! {
             }
         }
     }
-    if s.a.defer {
+    if s.a.defer_provisioning {
         s.a.keyboard = "us".into();
         s.a.keyboard_label.clear();
         s.a.keyboard_input_method = "none".into();
@@ -645,7 +651,7 @@ pub fn main() -> ! {
         exit(1)
     }
     // a deferred install always takes the whole disk
-    let free = if s.a.defer { "no".into() } else { s.f["free"].clone() };
+    let free = if s.a.defer_provisioning { "no".into() } else { s.f["free"].clone() };
     let mut wz = Wizard::new(t, s.f["uefi"].clone(), free, disks);
     wz.run(&mut ui);
     leave(ui.term);
