@@ -2,7 +2,7 @@
 //! input, confirm, the summary table and the greeter. Text inputs see raw
 //! key events, so h/j/k/l/g/G/y/n type letters there instead of moving.
 
-use crate::i18n::Iso;
+use crate::i18n::Catalog;
 use crate::term::{self, Term};
 use ratatui::crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::layout::{Constraint, Flex, Layout, Rect};
@@ -342,7 +342,7 @@ impl Ui {
 
     /// The user gave up: the configurator's abort(), its message and the retry hint
     /// at the steps' column under the screen the prompt left behind; exit 1.
-    pub fn abort(&mut self, iso: &Iso) -> ! {
+    pub fn abort(&mut self, iso: &Catalog) -> ! {
         let retry = iso.t("abort.retry", &["./.automated_script.sh"]);
         let msg = last_frame_with(
             self.logo.width,

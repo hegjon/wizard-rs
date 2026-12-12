@@ -18,7 +18,7 @@ mod i18n;
 mod term;
 mod ui;
 
-use i18n::Iso;
+use i18n::Catalog;
 use std::collections::HashMap;
 use std::process::exit;
 use ui::{Stop, Ui};
@@ -65,7 +65,7 @@ fn main() {
         flow::main();
     }
     let f = flags();
-    let t = Iso::read(&f["i18n"], &f["lang"]);
+    let t = Catalog::iso(&f["i18n"], &f["lang"]);
     let logo = ui::load_logo(&f["logo"]);
     let disks = disk::disks(&f["lsblk"], &t).unwrap_or_else(|m| {
         eprintln!("{m}");

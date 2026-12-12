@@ -1,9 +1,9 @@
 //! i18n.sh and setup-form.sh's text lookups, ported.
 //!
-//! Two catalog families, as in bash:
+//! Two catalog families, as in bash, read into the same `Catalog`:
 //! - ISO strings (`t`): `$OMARCHY_ISO_I18N_DIR/en.json` with `<code>.json` laid over it.
-//! - setup-form strings (`form_text`): `$OMARCHY_PATH/default/i18n/<lang>/cli.json`, then the en
-//!   one; the first catalog that has the key wins.
+//! - setup-form strings (`form_text`): `$OMARCHY_PATH/default/i18n/en/cli.json` with
+//!   `<lang>/cli.json` laid over it; its nested objects are read as dotted keys.
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -30,66 +30,50 @@ pub fn read_json(path: &str) -> Option<Value> {
     serde_json::from_slice(&std::fs::read(path).ok()?).ok()
 }
 
-#[derive(Clone)]
-pub struct Iso {
-    pub dir: String,
-    map: HashMap<String, String>,
+/// i18n_needs_kmscon: CJK scripts the VT font cannot draw.
+pub fn needs_kmscon(dir: &str, code: &str) -> bool {
+    (code.starts_with("zh-") || code == "ja" || code == "ko")
+        && Path::new(&format!("{dir}/{code}.json")).is_file()
 }
 
-/// The top-level strings of a JSON object file.
-fn flat_strings(path: &str, into: &mut HashMap<String, String>) {
-    let Some(Value::Object(o)) = read_json(path) else {
-        return;
-    };
-    for (k, v) in o {
-        if let Value::String(s) = v {
-            into.insert(k, s);
-        }
+/// i18n_translated: the ISO has a catalog for `code` and the console can draw it.
+pub fn translated(dir: &str, code: &str) -> bool {
+    if !code_ok(code) || std::fs::File::open(format!("{dir}/{code}.json")).is_err() {
+        return false;
     }
+    !(needs_kmscon(dir, code) && !kmscon_on())
 }
 
-impl Iso {
-    /// i18n_needs_kmscon: CJK scripts the VT font cannot draw.
-    pub fn needs_kmscon(dir: &str, code: &str) -> bool {
-        (code.starts_with("zh-") || code == "ja" || code == "ko")
-            && Path::new(&format!("{dir}/{code}.json")).is_file()
-    }
+/// A text catalog: English with a language's own strings laid over it, so a key the
+/// translation lacks reads in English, and one neither has reads as the key itself.
+pub struct Catalog(HashMap<String, String>);
 
-    /// i18n_translated: a catalog exists and the console can draw it.
-    pub fn translated(dir: &str, code: &str) -> bool {
-        if !code_ok(code) || std::fs::File::open(format!("{dir}/{code}.json")).is_err() {
-            return false;
-        }
-        !(Self::needs_kmscon(dir, code) && !kmscon_on())
-    }
-
-    /// i18n_load
-    pub fn load(dir: &str, code: &str) -> Iso {
-        Self::read(
-            dir,
-            if Self::translated(dir, code) {
-                code
-            } else {
-                "en"
-            },
-        )
-    }
-
-    /// en.json overlaid with `code`.json, whether or not the console can draw it.
-    pub fn read(dir: &str, code: &str) -> Iso {
+impl Catalog {
+    /// `path("en")`, then `path(code)` over it.
+    fn read(code: &str, path: impl Fn(&str) -> String) -> Catalog {
         let mut map = HashMap::new();
-        flat_strings(&format!("{dir}/en.json"), &mut map);
-        if code != "en" {
-            flat_strings(&format!("{dir}/{code}.json"), &mut map);
+        let own = (code != "en").then_some(code);
+        for c in std::iter::once("en").chain(own) {
+            if let Some(v) = read_json(&path(c)) {
+                flatten("", &v, &mut map);
+            }
         }
-        Iso {
-            dir: dir.into(),
-            map,
-        }
+        Catalog(map)
+    }
+
+    /// The ISO's strings (bash's `t`): `<dir>/<code>.json`, drawable on this console or not.
+    pub fn iso(dir: &str, code: &str) -> Catalog {
+        Self::read(code, |c| format!("{dir}/{c}.json"))
+    }
+
+    /// The setup form's strings (bash's `form_text`): `<dir>/<lang>/cli.json`.
+    pub fn form(dir: &str, lang: &str) -> Catalog {
+        let lang = if code_ok(lang) { lang } else { "en" };
+        Self::read(lang, |c| format!("{dir}/{c}/cli.json"))
     }
 
     pub fn t(&self, key: &str, args: &[&str]) -> String {
-        subst(self.map.get(key).map_or(key, |s| s.as_str()), args)
+        subst(self.0.get(key).map_or(key, |s| s.as_str()), args)
     }
 }
 
@@ -102,13 +86,7 @@ pub fn subst(s: &str, args: &[&str]) -> String {
     s
 }
 
-/// setup-form.sh's form_text catalogs: the form language's cli.json, then en's.
-#[derive(Clone)]
-pub struct Form {
-    cats: Vec<HashMap<String, String>>,
-}
-
-/// Flatten nested JSON objects to dotted keys (`setupForm.usernamePrompt`), as jq paths read them.
+/// A JSON value's strings by dotted key (`setupForm.usernamePrompt`), as jq paths read them.
 fn flatten(prefix: &str, v: &Value, into: &mut HashMap<String, String>) {
     match v {
         Value::Object(o) => {
@@ -125,35 +103,6 @@ fn flatten(prefix: &str, v: &Value, into: &mut HashMap<String, String>) {
             into.insert(prefix.to_string(), s.clone());
         }
         _ => {}
-    }
-}
-
-impl Form {
-    pub fn load(omarchy_i18n: &str, lang: &str) -> Form {
-        let mut cats = vec![];
-        let mut codes = vec![];
-        if code_ok(lang) && lang != "en" {
-            codes.push(lang);
-        }
-        codes.push("en");
-        for c in codes {
-            let Some(v) = read_json(&format!("{omarchy_i18n}/{c}/cli.json")) else {
-                continue;
-            };
-            let mut m = HashMap::new();
-            flatten("", &v, &mut m);
-            cats.push(m);
-        }
-        Form { cats }
-    }
-
-    pub fn t(&self, key: &str, args: &[&str]) -> String {
-        let s = self
-            .cats
-            .iter()
-            .find_map(|c| c.get(key))
-            .map_or(key, |s| s.as_str());
-        subst(s, args)
     }
 }
 
@@ -194,7 +143,7 @@ pub fn read_locales(path: &str) -> Option<Vec<Locale>> {
 }
 
 /// The configurator's language_label: the native name where the installer is translated into
-/// it (`translated` = Iso::translated), else the English name; the code for an unknown one.
+/// it (`translated`, as the function above), else the English name; the code for an unknown one.
 pub fn language_label(locales: &[Locale], code: &str, translated: bool) -> String {
     let Some(l) = locales.iter().find(|l| l.code == code) else {
         return code.into();
@@ -224,7 +173,7 @@ pub fn language_rows(locales: &[Locale], iso_dir: &str, current: &str) -> Vec<(S
         .iter()
         .map(|l| {
             (
-                language_label(locales, &l.code, Iso::translated(iso_dir, &l.code)),
+                language_label(locales, &l.code, translated(iso_dir, &l.code)),
                 l.code.clone(),
             )
         })

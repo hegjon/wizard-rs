@@ -1,6 +1,6 @@
 //! The disk screens (disk_form, install_mode_form, confirm_disk_overwrite / select_installation)
 //! and what they list: lsblk's tree, the install candidates and each disk's description.
-use crate::i18n::Iso;
+use crate::i18n::Catalog;
 use crate::ui::{self, Choose, Confirm, Stop, Ui};
 use ratatui::style::Color;
 use serde_json::Value;
@@ -54,7 +54,7 @@ const LSBLK_COLS: &str = "NAME,TYPE,SIZE,RM,TRAN,VENDOR,MODEL,PKNAME,FSTYPE,MOUN
 
 /// install_disk_candidates for this machine (or `fixture`), with the message to exit on
 /// when lsblk fails or there is nothing to install to.
-pub fn disks(fixture: &str, t: &Iso) -> Result<Vec<Dev>, String> {
+pub fn disks(fixture: &str, t: &Catalog) -> Result<Vec<Dev>, String> {
     let devs = read_disks(fixture).map_err(|e| format!("lsblk: {e}"))?;
     let exclude = if fixture.is_empty() {
         boot_disk(&devs)
@@ -257,7 +257,7 @@ pub struct Install {
 
 /// select_installation and what it works from.
 pub struct Select<'a> {
-    pub t: &'a Iso,
+    pub t: &'a Catalog,
     pub disks: &'a [Dev],
     /// -uefi and -free: auto, yes or no
     pub uefi: &'a str,

@@ -15,7 +15,7 @@
 use crate::disk;
 use crate::emit;
 use crate::form::{self, UserErr};
-use crate::i18n::{self, read_json, Form, Iso, Locale};
+use crate::i18n::{self, read_json, Catalog, Locale};
 use crate::term;
 use crate::ui::{self, Choose, Confirm, Filter, Greeter, Input, Stop, Ui};
 use ratatui::style::Color;
@@ -157,15 +157,15 @@ fn is_console_tty() -> bool {
 
 /// i18n_load + set_form_language: the ISO's catalog and the setup form's, which stays English
 /// where the installer is not translated.
-fn catalogs(i18n: &str, omarchy: &str, lang: &str) -> (Iso, Form) {
-    let fl = if Iso::translated(i18n, lang) {
+fn catalogs(i18n: &str, omarchy: &str, lang: &str) -> (Catalog, Catalog) {
+    let lang = if i18n::translated(i18n, lang) {
         lang
     } else {
         "en"
     };
     (
-        Iso::load(i18n, lang),
-        Form::load(&format!("{omarchy}/default/i18n"), fl),
+        Catalog::iso(i18n, lang),
+        Catalog::form(&format!("{omarchy}/default/i18n"), lang),
     )
 }
 
@@ -230,8 +230,8 @@ struct Setup {
     f: HashMap<String, String>,
     share: String,
     omarchy: String,
-    iso: Iso,
-    form: Form,
+    iso: Catalog,
+    form: Catalog,
     locales: Option<Vec<Locale>>,
     presets: HashMap<String, String>,
     defaults: String,
@@ -339,7 +339,7 @@ impl Setup {
     }
 
     fn translated(&self) -> bool {
-        Iso::translated(&self.iso.dir, &self.a.language)
+        i18n::translated(&self.f["i18n"], &self.a.language)
     }
 
     fn language_label(&self) -> String {
@@ -410,7 +410,7 @@ impl Setup {
         let Some(locales) = &self.locales else {
             return;
         };
-        let rows = i18n::language_rows(locales, &self.iso.dir, &self.a.language);
+        let rows = i18n::language_rows(locales, &self.f["i18n"], &self.a.language);
         let labels: Vec<String> = rows.iter().map(|r| r.0.clone()).collect();
         loop {
             let intro = vec![
