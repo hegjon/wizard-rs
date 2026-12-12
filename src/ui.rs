@@ -4,23 +4,27 @@
 
 use crate::{truncate, wrap, Term};
 use ratatui::crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
-use ratatui::layout::{Alignment, Constraint, Flex, Layout, Rect};
+use ratatui::layout::{Constraint, Flex, Layout, Rect};
 use ratatui::prelude::Frame;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use unicode_width::UnicodeWidthStr;
 
-/// gum's cursor and selection colour.
+/// gum's default cursor and selection colour (212). The ISO's console has no
+/// GUM_* theme exports, unlike an Omarchy desktop (hypr/gum.lua).
 pub const ACCENT: Color = Color::Indexed(212);
-/// gum's header colour.
+/// gum's default header colour (99).
 pub const HEADER: Color = Color::Indexed(99);
-/// The setup form's input prompt, #845DF9 (99 on 256-colour consoles).
-pub const PROMPT: Color = Color::Indexed(99);
+/// The setup form's input prompt, `--prompt.foreground "#845DF9"`.
+pub const PROMPT: Color = Color::Rgb(132, 93, 249);
 /// `say --foreground 8`.
 pub const DIM: Color = Color::Indexed(8);
-/// Placeholders.
+/// gum's default placeholder and filter prompt colour (240).
 pub const FAINT: Color = Color::Indexed(240);
+/// gum choose's paginator on a dark background: the current page's dot and the others.
+const DOT_ON: Color = Color::Rgb(151, 151, 151);
+const DOT_OFF: Color = Color::Rgb(60, 60, 60);
 pub const NORMAL: Color = Color::Reset;
 /// `--foreground 1`: warnings
 pub const RED: Color = Color::Indexed(1);
@@ -97,6 +101,10 @@ fn frame(fr: &mut Frame, logo: &[String], logo_w: usize, intro: &[(String, Color
             lines.push(Line::styled(w, Style::new().fg(*c)));
         }
     }
+    // The configurator leaves a blank line between its text and the prompt.
+    if intro.last().is_some_and(|(s, _)| !s.is_empty()) {
+        lines.push(Line::raw(""));
+    }
     let h = (lines.len() as u16).min(col.height.saturating_sub(1));
     let [_, top, rest] = Layout::vertical([
         Constraint::Length(1),
@@ -106,6 +114,138 @@ fn frame(fr: &mut Frame, logo: &[String], logo_w: usize, intro: &[(String, Color
     .areas(col);
     fr.render_widget(Paragraph::new(lines), top);
     rest
+}
+
+thread_local! {
+    /// The last frame drawn, so an abort can leave it on the console as gum does.
+    static LAST: std::cell::RefCell<Option<(ratatui::buffer::Buffer, u16)>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Keep the frame's rows above `cut`: the logo and the step's text, without
+/// the prompt, which gum erases when it exits on Enter or Esc.
+fn keep(b: &ratatui::buffer::Buffer, cut: u16) {
+    LAST.with(|l| *l.borrow_mut() = Some((b.clone(), cut)));
+}
+
+/// Ctrl+C: gum quits with tea.Interrupt, which skips the final (empty) render,
+/// so the prompt stays on screen as last drawn and the abort lines follow it.
+fn keep_prompt() {
+    LAST.with(|l| {
+        if let Some((b, cut)) = l.borrow_mut().as_mut() {
+            let a = b.area;
+            let blank = |y: u16| {
+                (a.left()..a.right())
+                    .all(|x| b[(x, y)].symbol() == " " && b[(x, y)].bg == Color::Reset)
+            };
+            *cut = (a.top()..a.bottom())
+                .rev()
+                .find(|&y| !blank(y))
+                .map_or(*cut, |y| y + 1)
+                .max(*cut);
+        }
+    });
+}
+
+fn sgr_color(c: Color, fg: bool) -> String {
+    let (base, bright) = if fg { (30, 90) } else { (40, 100) };
+    let named = |n: u8| format!("{}", if n < 8 { base + n } else { bright + n - 8 });
+    match c {
+        Color::Reset => format!("{}", if fg { 39 } else { 49 }),
+        Color::Black => named(0),
+        Color::Red => named(1),
+        Color::Green => named(2),
+        Color::Yellow => named(3),
+        Color::Blue => named(4),
+        Color::Magenta => named(5),
+        Color::Cyan => named(6),
+        Color::Gray => named(7),
+        Color::DarkGray => named(8),
+        Color::LightRed => named(9),
+        Color::LightGreen => named(10),
+        Color::LightYellow => named(11),
+        Color::LightBlue => named(12),
+        Color::LightMagenta => named(13),
+        Color::LightCyan => named(14),
+        Color::White => named(15),
+        Color::Indexed(i) => format!("{};5;{i}", if fg { 38 } else { 48 }),
+        Color::Rgb(r, g, b) => format!("{};2;{r};{g};{b}", if fg { 38 } else { 48 }),
+    }
+}
+
+/// The last frame as plain console output, down to its last non-blank row,
+/// with `after` (lines at the steps' column) under it: what gum leaves on
+/// screen when a prompt is interrupted and the configurator prints why.
+pub fn last_frame_with(logo_w: usize, after: &[String]) -> String {
+    let Some((b, cut)) = LAST.with(|l| l.borrow().clone()) else {
+        return after
+            .iter()
+            .map(|l| format!("{}\n", l.trim_start()))
+            .collect();
+    };
+    let a = b.area;
+    #[allow(unused_mut)]
+    let mut rows: Vec<String> = Vec::new();
+    for y in a.top()..cut.min(a.bottom()) {
+        let mut out = String::new();
+        let mut cur = Style::new();
+        let mut pending = String::new();
+        let mut skip = 0;
+        for x in a.left()..a.right() {
+            if skip > 0 {
+                skip -= 1;
+                continue;
+            }
+            let c = &b[(x, y)];
+            skip = width(c.symbol()).saturating_sub(1);
+            let st = Style::new().fg(c.fg).bg(c.bg).add_modifier(c.modifier);
+            if c.symbol() == " " && c.bg == Color::Reset && !c.modifier.contains(Modifier::REVERSED)
+            {
+                pending.push(' ');
+                continue;
+            }
+            out.push_str(&pending);
+            pending.clear();
+            if st != cur {
+                let mut codes = vec!["0".to_string()];
+                if c.modifier.contains(Modifier::BOLD) {
+                    codes.push("1".into());
+                }
+                if c.modifier.contains(Modifier::DIM) {
+                    codes.push("2".into());
+                }
+                if c.modifier.contains(Modifier::REVERSED) {
+                    codes.push("7".into());
+                }
+                if c.fg != Color::Reset {
+                    codes.push(sgr_color(c.fg, true));
+                }
+                if c.bg != Color::Reset {
+                    codes.push(sgr_color(c.bg, false));
+                }
+                out.push_str(&format!("\x1b[{}m", codes.join(";")));
+                cur = st;
+            }
+            out.push_str(c.symbol());
+        }
+        if cur != Style::new() {
+            out.push_str("\x1b[0m");
+        }
+        rows.push(out);
+    }
+    let pad = " ".repeat(column(a, logo_w).x as usize);
+    let mut s = String::from("\x1b[H\x1b[2J");
+    for r in rows {
+        s.push_str(&r);
+        s.push('\n');
+    }
+    for l in after {
+        if l.is_empty() {
+            s.push('\n');
+        } else {
+            s.push_str(&format!("{pad}{l}\n"));
+        }
+    }
+    s
 }
 
 pub struct Ui<'a> {
@@ -119,19 +259,32 @@ impl Ui<'_> {
     pub fn run<P: Prompt>(&mut self, intro: &[(String, Color)], p: &mut P) -> R<P::Out> {
         loop {
             let (logo, lw) = (self.logo, self.logo_w);
+            let mut cut = 0;
             if self
                 .term
                 .draw(|fr| {
                     let a = frame(fr, logo, lw, intro);
+                    cut = a.y;
                     p.render(fr, a)
                 })
+                .map(|f| keep(f.buffer, cut))
                 .is_err()
             {
                 return R::Sig;
             }
+            use std::sync::atomic::Ordering::Relaxed;
+            match event::poll(BLINK) {
+                Ok(false) => {
+                    CURSOR_ON.fetch_xor(true, Relaxed);
+                    continue;
+                }
+                Ok(true) => CURSOR_ON.store(true, Relaxed),
+                Err(_) => return R::Sig,
+            }
             match event::read() {
                 Ok(Event::Key(k)) if k.kind == KeyEventKind::Press => {
                     if ctrl(&k, 'c') {
+                        keep_prompt();
                         return R::Sig;
                     }
                     if let Some(r) = p.key(&k) {
@@ -147,10 +300,13 @@ impl Ui<'_> {
     /// The welcome: true when the visitor asked to just try.
     pub fn greeter(&mut self, g: &mut Greeter, ready: &str) -> R<bool> {
         let mut marked = false;
-        loop {
+        let mut anim: Option<std::process::Child> = None;
+        let r = loop {
             let (logo, lw) = (self.logo, self.logo_w);
-            if self.term.draw(|fr| g.render(fr, logo, lw)).is_err() {
-                return R::Sig;
+            let mut below = 0;
+            match self.term.draw(|fr| below = g.render(fr, logo, lw)) {
+                Ok(f) => keep(f.buffer, f.area.y),
+                Err(_) => break R::Sig,
             }
             if !marked {
                 // The ready marker tells the boot splash it can let go.
@@ -160,25 +316,135 @@ impl Ui<'_> {
                 let _ = std::fs::write(ready, "");
                 marked = true;
             }
+            if anim.is_none() {
+                let cols = self.term.size().map_or(0, |a| a.width);
+                anim = colorshift(self.term, &g.logo_path, below, cols);
+            }
             match event::read() {
                 Ok(Event::Key(k)) if k.kind == KeyEventKind::Press => {
                     if ctrl(&k, 'c') {
-                        return R::Sig;
+                        break R::Sig;
                     }
                     if let Some(r) = g.key(&k) {
-                        return r;
+                        break r;
                     }
                 }
+                // Laid out again for the new size, with the animation started over on it.
+                Ok(Event::Resize(..)) => stop(self.term, &mut anim),
                 Ok(_) => {}
-                Err(_) => return R::Sig,
+                Err(_) => break R::Sig,
             }
+        };
+        stop(self.term, &mut anim);
+        r
+    }
+}
+
+/// The configurator's greeter animation: ttfx's colorshift over the logo, a
+/// green base with a cyan accent drifting through, painted upward from the row
+/// under the logo (0-based `below`). The same invocation as the bash greeter;
+/// without ttfx the logo stays plain green.
+fn colorshift(term: &mut Term, logo: &str, below: u16, cols: u16) -> Option<std::process::Child> {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    // kmscon draws 256-colour codes as xterm's own colours: there the stops are 24-bit.
+    let kms = std::env::var("OMARCHY_KMSCON").is_ok_and(|v| v == "1");
+    let (green, bright, cyan) = if kms {
+        ("9ece6a", "9ece6a", "7dcfff")
+    } else {
+        ("2", "10", "6")
+    };
+    let tty = std::fs::OpenOptions::new()
+        .write(true)
+        .open("/dev/tty")
+        .ok()?;
+    // ttfx ends its lines with a bare newline, as the bash greeter's cooked
+    // output turns into a carriage return too; raw mode has that off. Ratatui
+    // only moves the cursor absolutely, so it doesn't mind.
+    onlcr(&tty, true);
+    let b = term.backend_mut();
+    write!(b, "\x1b[{};1H\x1b7", below + 1).ok()?;
+    b.flush().ok()?;
+    let mut c = Command::new("ttfx");
+    c.arg("-i").arg(logo);
+    // ttfx centres two columns right of plain centring.
+    c.args([
+        "--canvas-width",
+        &(if cols > 2 { cols - 2 } else { cols }).to_string(),
+    ]);
+    c.args(["--anchor-text", "c", "--frame-rate", "60", "--reuse-canvas"]);
+    if !kms {
+        c.arg("--xterm-colors");
+    }
+    c.args([
+        "colorshift",
+        "--gradient-stops",
+        green,
+        bright,
+        cyan,
+        bright,
+    ]);
+    c.args([
+        "--gradient-frames",
+        "3",
+        "--cycles",
+        "1000",
+        "--final-gradient-stops",
+        green,
+    ]);
+    c.stdin(Stdio::null())
+        .stdout(tty)
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()
+}
+
+/// Output processing with newline to CR-LF on the tty, or off again.
+fn onlcr(tty: &std::fs::File, on: bool) {
+    use std::os::fd::AsRawFd;
+    let fd = tty.as_raw_fd();
+    // SAFETY: a zeroed termios filled in by tcgetattr on an open fd.
+    unsafe {
+        let mut t: libc::termios = std::mem::zeroed();
+        if libc::tcgetattr(fd, &mut t) == 0 {
+            if on {
+                t.c_oflag |= libc::OPOST | libc::ONLCR;
+            } else {
+                t.c_oflag &= !libc::OPOST;
+            }
+            libc::tcsetattr(fd, libc::TCSANOW, &t);
         }
     }
+}
+
+/// Stop the greeter animation and leave a clean screen: ttfx killed mid-frame
+/// leaves its colours on the logo and the tty's modes its own.
+fn stop(term: &mut Term, anim: &mut Option<std::process::Child>) {
+    use std::io::Write;
+    let Some(mut c) = anim.take() else { return };
+    // SIGTERM as the bash greeter's `kill`: ttfx lets go of the tty cleanly,
+    // where SIGKILL can cut an escape sequence short and swallow what follows.
+    // SAFETY: a plain kill(2) on our own child, not yet reaped.
+    unsafe { libc::kill(c.id() as libc::pid_t, libc::SIGTERM) };
+    let _ = c.wait();
+    if let Ok(t) = std::fs::File::open("/dev/tty") {
+        onlcr(&t, false);
+    }
+    // Not term.clear(): that asks crossterm for the cursor position, which
+    // writes its query to stdout (the JSON channel) and waits 2s for a reply
+    // that never comes, then gives up without clearing. Drawing a blank frame
+    // brings ratatui's back buffer to an empty screen, and the erase below
+    // takes the cells ttfx painted behind its back with it.
+    let _ = term.draw(|_| {});
+    let _ = write!(term.backend_mut(), "\x1b[0m\x1b[H\x1b[2J");
+    let _ = term.backend_mut().flush();
 }
 
 // ---------------------------------------------------------------- greeter
 
 pub struct Greeter {
+    /// The logo's file, for the animation.
+    pub logo_path: String,
     pub tagline: String,
     pub hint: String,
     pub try_: Option<String>,
@@ -186,7 +452,8 @@ pub struct Greeter {
 }
 
 impl Greeter {
-    fn render(&self, fr: &mut Frame, logo: &[String], logo_w: usize) {
+    /// Draws the screen and returns the row under the logo.
+    fn render(&self, fr: &mut Frame, logo: &[String], logo_w: usize) -> u16 {
         let a = fr.area();
         let lh = logo.len() as u16;
         // content_h = logo_h + 4 + last, centred on the screen
@@ -207,16 +474,20 @@ impl Greeter {
             .intersection(a),
         );
         let mut row = |y: u16, s: &str, c: Color| {
+            // greeter_choices: pad = (cols - width) / 2, rounding down where
+            // ratatui's centring rounds up
+            let pad = a.width.saturating_sub(width(s) as u16) / 2;
             let r = Rect {
-                x: a.x,
+                x: a.x + pad,
                 y,
-                width: a.width,
+                width: a.width - pad,
                 height: 1,
             }
             .intersection(a);
-            let p = Paragraph::new(Line::styled(s.to_string(), Style::new().fg(c)))
-                .alignment(Alignment::Center);
-            fr.render_widget(p, r);
+            fr.render_widget(
+                Paragraph::new(Line::styled(s.to_string(), Style::new().fg(c))),
+                r,
+            );
         };
         let shade = |i: usize| {
             if self.sel == i {
@@ -230,6 +501,7 @@ impl Greeter {
         if let Some(t) = &self.try_ {
             row(top + lh + 4, t, shade(1));
         }
+        top + lh
     }
 
     fn key(&mut self, k: &KeyEvent) -> Option<R<bool>> {
@@ -349,9 +621,30 @@ impl Prompt for Choose {
         let rows = self
             .rows
             .min((a.height as usize).saturating_sub(lines.len()).max(1));
-        scroll(&mut self.off, self.cur, rows);
+        if self.gum {
+            // gum choose pages instead of scrolling: the page holding the cursor.
+            self.off = self.cur / rows * rows;
+        } else {
+            scroll(&mut self.off, self.cur, rows);
+        }
+        let shown = self.items.len().saturating_sub(self.off).min(rows);
         for (i, s) in self.items.iter().enumerate().skip(self.off).take(rows) {
             lines.push(item_line(s, i == self.cur, fw));
+        }
+        let pages = self.items.len().div_ceil(rows.max(1));
+        if self.gum && pages > 1 {
+            // A blank row past a full page, then the paginator's dots.
+            lines.extend((0..rows - shown + 1).map(|_| Line::raw("")));
+            let mut dots = vec![Span::raw("  ")];
+            for p in 0..pages {
+                let c = if p == self.cur / rows {
+                    DOT_ON
+                } else {
+                    DOT_OFF
+                };
+                dots.push(Span::styled("•", Style::new().fg(c)));
+            }
+            lines.push(Line::from(dots));
         }
         fr.render_widget(Paragraph::new(lines), a);
     }
@@ -438,8 +731,27 @@ impl Filter {
     }
 }
 
-fn cursor_cell(s: &str) -> Span<'static> {
-    Span::styled(s.to_string(), Style::new().add_modifier(Modifier::REVERSED))
+fn cursor_cell(s: &str, off: Style) -> Span<'static> {
+    cursor_in(s, Color::Gray, off)
+}
+
+/// The text input's block cursor: reversed, over gum's cursor foreground.
+/// Whether a blinking cursor is in its shown half: bubbles' textinput blinks
+/// every 530ms, and shows the cursor again on every key.
+static CURSOR_ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+const BLINK: std::time::Duration = std::time::Duration::from_millis(530);
+
+/// The cursor cell: reversed in `fg` while shown, `off` (the cell's own style:
+/// placeholder or plain text) in the hidden half of the blink.
+fn cursor_in(s: &str, fg: Color, off: Style) -> Span<'static> {
+    if CURSOR_ON.load(std::sync::atomic::Ordering::Relaxed) {
+        Span::styled(
+            s.to_string(),
+            Style::new().fg(fg).add_modifier(Modifier::REVERSED),
+        )
+    } else {
+        Span::styled(s.to_string(), off)
+    }
 }
 
 impl Prompt for Filter {
@@ -448,23 +760,34 @@ impl Prompt for Filter {
     fn render(&mut self, fr: &mut Frame, a: Rect) {
         let fw = a.width.max(10) as usize;
         let mut lines = header_lines(&self.header, fw);
-        let mut input = vec![Span::styled("> ", Style::new().fg(ACCENT))];
+        let mut input = vec![Span::styled("> ", Style::new().fg(FAINT))];
         if self.query.is_empty() {
             let mut ph = self.placeholder.chars();
             let first = ph.next().map(String::from).unwrap_or_else(|| " ".into());
-            input.push(cursor_cell(&first));
+            input.push(cursor_cell(&first, Style::new().fg(FAINT)));
             input.push(Span::styled(ph.collect::<String>(), Style::new().fg(FAINT)));
         } else {
             input.push(Span::raw(self.query.clone()));
-            input.push(cursor_cell(" "));
+            input.push(cursor_cell(" ", Style::new()));
         }
         lines.push(Line::from(input));
+        // gum filter --height N shows N-1 matches under the header.
         let rows = self
             .rows
-            .min((a.height as usize).saturating_sub(lines.len()).max(1));
+            .saturating_sub(1)
+            .min((a.height as usize).saturating_sub(lines.len()))
+            .max(1);
         scroll(&mut self.off, self.cur, rows);
         for (n, &i) in self.hits.iter().enumerate().skip(self.off).take(rows) {
-            lines.push(item_line(&self.items[i], n == self.cur, fw));
+            let s = truncate(&self.items[i], fw.saturating_sub(2));
+            lines.push(if n == self.cur {
+                Line::from(vec![
+                    Span::styled("•", Style::new().fg(ACCENT)),
+                    Span::raw(format!(" {s}")),
+                ])
+            } else {
+                Line::raw(format!("  {s}"))
+            });
         }
         fr.render_widget(Paragraph::new(lines), a);
     }
@@ -549,7 +872,7 @@ impl Prompt for Input {
         if self.value.is_empty() {
             let mut ph = self.placeholder.chars();
             let first = ph.next().map(String::from).unwrap_or_else(|| " ".into());
-            spans.push(cursor_cell(&first));
+            spans.push(cursor_in(&first, ACCENT, Style::new().fg(FAINT)));
             spans.push(Span::styled(ph.collect::<String>(), Style::new().fg(FAINT)));
         } else {
             let shown: Vec<char> = if self.password {
@@ -562,7 +885,7 @@ impl Prompt for Input {
                 .get(self.pos)
                 .map(|c| c.to_string())
                 .unwrap_or_else(|| " ".into());
-            spans.push(cursor_cell(&at));
+            spans.push(cursor_in(&at, ACCENT, Style::new()));
             if self.pos + 1 < shown.len() {
                 spans.push(Span::raw(shown[self.pos + 1..].iter().collect::<String>()));
             }
@@ -613,18 +936,38 @@ impl Prompt for Input {
 
 // ---------------------------------------------------------------- confirm
 
-/// gum table -s TAB -p: a rounded table, the first row its header.
-pub fn table_lines(rows: &[(String, String)]) -> Vec<String> {
+/// gum table -s TAB -p: a rounded table in faint borders, a space either side of each cell,
+/// the first row its header and the first data row bold (gum's selected-row style).
+pub fn table_lines(rows: &[(String, String)]) -> Vec<Line<'static>> {
     if rows.is_empty() {
         return vec![];
     }
-    let w0 = rows.iter().map(|r| width(&r.0)).max().unwrap_or(0);
-    let w1 = rows.iter().map(|r| width(&r.1)).max().unwrap_or(0);
-    let pad = |s: &str, w: usize| format!("{s}{}", " ".repeat(w - width(s)));
-    let bar = |l: &str, m: &str, r: &str| format!("{l}{}{m}{}{r}", "─".repeat(w0), "─".repeat(w1));
+    let w0 = rows.iter().map(|r| width(&r.0)).max().unwrap_or(0) + 2;
+    let w1 = rows.iter().map(|r| width(&r.1)).max().unwrap_or(0) + 2;
+    let border = Style::new();
+    let bar = |l: &str, m: &str, r: &str| {
+        Line::styled(
+            format!("{l}{}{m}{}{r}", "─".repeat(w0), "─".repeat(w1)),
+            border,
+        )
+    };
+    let cell = |out: &mut Vec<Span<'static>>, s: &str, w: usize, bold: bool| {
+        out.push(Span::raw(" "));
+        let st = if bold {
+            Style::new().add_modifier(Modifier::BOLD)
+        } else {
+            Style::new()
+        };
+        out.push(Span::styled(s.to_string(), st));
+        out.push(Span::raw(" ".repeat(w - 1 - width(s))));
+        out.push(Span::styled("│", border));
+    };
     let mut out = vec![bar("╭", "┬", "╮")];
     for (i, (a, b)) in rows.iter().enumerate() {
-        out.push(format!("│{}│{}│", pad(a, w0), pad(b, w1)));
+        let mut l = vec![Span::styled("│", border)];
+        cell(&mut l, a, w0, i == 1);
+        cell(&mut l, b, w1, i == 1);
+        out.push(Line::from(l));
         if i == 0 {
             out.push(bar("├", "┼", "┤"));
         }
@@ -638,7 +981,7 @@ pub struct Confirm {
     pub yes: String,
     pub no: String,
     pub val: bool,
-    pub table: Vec<String>,
+    pub table: Vec<Line<'static>>,
     /// The buttons centred under the prompt (gum, the disk overwrite confirm) rather than from
     /// the left edge (the setup form's confirms).
     pub center: bool,
@@ -689,18 +1032,25 @@ impl Prompt for Confirm {
     /// gum confirm: the prompt, a blank line and the buttons.
     fn render(&mut self, fr: &mut Frame, a: Rect) {
         let fw = a.width.max(10) as usize;
-        let mut lines: Vec<Line> = self.table.iter().map(|l| Line::raw(l.clone())).collect();
+        let mut lines: Vec<Line> = self.table.clone();
+        // gum confirm draws one column in from its padding, the table does not
+        let ind = |l: Line<'static>| {
+            let mut sp = vec![Span::raw(" ")];
+            sp.extend(l.spans);
+            Line::from(sp)
+        };
         if !lines.is_empty() {
             lines.push(Line::raw(""));
         }
-        let prompt = wrap(&self.prompt, fw);
+        let prompt = wrap(&self.prompt, fw.saturating_sub(1));
         let tw = prompt.iter().map(|l| width(l)).max().unwrap_or(0) as u16;
         // GUM_CONFIRM_*: prompt 6, selected 0 on 2, unselected 7 on 0, padding 0 3, margin 1
-        lines.extend(
-            prompt
-                .into_iter()
-                .map(|l| Line::styled(l, Style::new().fg(Color::Cyan))),
-        );
+        lines.extend(prompt.into_iter().map(|l| {
+            ind(Line::from(Span::styled(
+                l,
+                Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD),
+            )))
+        }));
         let bw = |s: &str| width(s) as u16 + 6;
         let (yw, nw) = (bw(&self.yes), bw(&self.no));
         let r = if self.center {
@@ -715,7 +1065,8 @@ impl Prompt for Confirm {
             fr.render_widget(Paragraph::new(lines), text);
             center(
                 Rect {
-                    width: tw.min(row.width),
+                    x: row.x + 1,
+                    width: tw.min(row.width.saturating_sub(1)),
                     ..row
                 },
                 &[Constraint::Length(yw), Constraint::Length(nw)],
@@ -728,7 +1079,12 @@ impl Prompt for Confirm {
             if y >= a.bottom() {
                 return;
             }
-            let row = Rect { y, height: 1, ..a };
+            let row = Rect {
+                x: a.x + 1,
+                y,
+                height: 1,
+                width: a.width.saturating_sub(1),
+            };
             Layout::horizontal([Constraint::Length(yw), Constraint::Length(nw)])
                 .spacing(2)
                 .split(row)
@@ -841,8 +1197,14 @@ mod tests {
             ("Field".into(), "Value".into()),
             ("User".into(), "jonny".into()),
         ]);
-        assert_eq!(t[0], "╭─────┬─────╮");
-        assert_eq!(t[3], "│User │jonny│");
+        let txt = |l: &Line| {
+            l.spans
+                .iter()
+                .map(|s| s.content.as_ref())
+                .collect::<String>()
+        };
+        assert_eq!(txt(&t[0]), "╭───────┬───────╮");
+        assert_eq!(txt(&t[3]), "│ User  │ jonny │");
         assert_eq!(t.len(), 5);
     }
 }

@@ -409,7 +409,7 @@ impl Setup {
                     }
                 }
                 1 => {
-                    let intro = vec![(self.form.t("setupForm.accountIntro", &[]), ui::NORMAL)];
+                    let intro = self.intro();
                     let mut p = Input::new(
                         self.form.t("setupForm.usernamePrompt", &[]),
                         self.form.t("setupForm.usernamePlaceholder", &[]),
@@ -440,7 +440,7 @@ impl Setup {
                     }
                 }
                 _ => {
-                    let intro = vec![(self.form.t("setupForm.accountIntro", &[]), ui::NORMAL)];
+                    let intro = self.intro();
                     let mut notice = None;
                     loop {
                         let mut p = Input::new(
@@ -536,14 +536,14 @@ fn quit(term: &mut Term, code: i32, msg: &str) -> ! {
     exit(code)
 }
 
-/// The user gave up: abort.sh's message and exit 1.
-fn abort(term: &mut Term, iso: &Iso) -> ! {
+/// The user gave up: the configurator's abort(), its message and the retry hint
+/// at the steps' column under the screen the prompt left behind; exit 1.
+fn abort(term: &mut Term, iso: &Iso, logo_w: usize) -> ! {
     let retry = iso.t("abort.retry", &["./.automated_script.sh"]);
-    quit(
-        term,
-        1,
-        &format!("{}\n{retry}", iso.t("abort.default", &[])),
-    )
+    let msg = ui::last_frame_with(logo_w, &[iso.t("abort.default", &[]), String::new(), retry]);
+    leave(term);
+    eprint!("{msg}");
+    exit(1)
 }
 
 /// The screens before the disk step; `main` walks them until the answers are complete.
@@ -667,6 +667,7 @@ pub fn main() -> ! {
                     ),
                 );
                 let mut g = Greeter {
+                    logo_path: s.f["logo"].clone(),
                     tagline: s.iso.t("greeter.tagline", &[]),
                     hint: s.iso.t("greeter.hint", &[]),
                     try_: std::path::Path::new(&try_layer)
@@ -681,7 +682,7 @@ pub fn main() -> ! {
                 match ui.greeter(&mut g, &ready) {
                     R::Ok(false) => Stage::Language,
                     R::Ok(true) => quit(ui.term, TRY, ""),
-                    _ => abort(ui.term, &s.iso),
+                    _ => abort(ui.term, &s.iso, ui.logo_w),
                 }
             }
             Stage::Language => {
@@ -697,7 +698,7 @@ pub fn main() -> ! {
             Stage::Keyboard => match s.keyboard_form(&mut ui) {
                 Step::Back if ask_language => Stage::Language,
                 Step::Next => Stage::Console,
-                _ => abort(ui.term, &s.iso),
+                _ => abort(ui.term, &s.iso, ui.logo_w),
             },
             Stage::Console => {
                 if !s.a.defer_provisioning && is_console_tty() {
@@ -724,12 +725,12 @@ pub fn main() -> ! {
                     s.keyboard_form(&mut ui);
                     Stage::User
                 }
-                _ => abort(ui.term, &s.iso),
+                _ => abort(ui.term, &s.iso, ui.logo_w),
             },
             Stage::Summary => match s.summary(&mut ui) {
                 Some(true) => break,
                 Some(false) => Stage::Change,
-                None => abort(ui.term, &s.iso),
+                None => abort(ui.term, &s.iso, ui.logo_w),
             },
             // "change" on the summary: language, then keyboard, then the user form again
             Stage::Change => {
@@ -786,7 +787,8 @@ pub fn main() -> ! {
             s.a.print();
             exit(0)
         }
-        Err(1) => abort(ui.term, &s.iso),
+        // disk_form, install_mode_form and confirm_install all abort on Ctrl+C
+        Err(1 | 130) => abort(ui.term, &s.iso, ui.logo_w),
         Err(code) => quit(ui.term, code, ""),
     }
 }
