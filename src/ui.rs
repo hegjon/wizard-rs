@@ -2,7 +2,7 @@
 //! input, confirm, the summary table and the greeter. Text inputs see raw
 //! key events, so h/j/k/l/g/G/y/n type letters there instead of moving.
 
-use crate::{truncate, wrap, Term};
+use crate::term::Term;
 use ratatui::crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::layout::{Constraint, Flex, Layout, Rect};
 use ratatui::prelude::Frame;
@@ -73,6 +73,43 @@ fn typed(k: &KeyEvent) -> Option<char> {
 
 fn width(s: &str) -> usize {
     UnicodeWidthStr::width(s)
+}
+
+/// Word wrap to `w` columns (huh wraps titles to the form width).
+fn wrap(s: &str, w: usize) -> Vec<String> {
+    let mut lines = vec![];
+    let mut cur = String::new();
+    for word in s.split(' ') {
+        let cw = UnicodeWidthStr::width(cur.as_str());
+        let ww = UnicodeWidthStr::width(word);
+        if !cur.is_empty() && cw + 1 + ww > w {
+            lines.push(std::mem::take(&mut cur));
+        }
+        if !cur.is_empty() {
+            cur.push(' ');
+        }
+        cur.push_str(word);
+    }
+    lines.push(cur);
+    lines
+}
+
+fn truncate(s: &str, w: usize) -> String {
+    if UnicodeWidthStr::width(s) <= w {
+        return s.to_string();
+    }
+    let mut out = String::new();
+    for c in s.chars() {
+        if UnicodeWidthStr::width(out.as_str())
+            + unicode_width::UnicodeWidthChar::width(c).unwrap_or(0)
+            + 1
+            > w
+        {
+            break;
+        }
+        out.push(c);
+    }
+    out + "…"
 }
 
 /// The column steps are drawn in: from the centred logo's left edge to the
@@ -254,6 +291,31 @@ pub struct Logo {
     pub path: String,
     pub lines: Vec<String>,
     pub width: usize,
+}
+
+/// The logo; exits when the file can't be read.
+pub fn load_logo(path: &str) -> Logo {
+    let lines = match std::fs::read_to_string(path) {
+        Ok(s) => s
+            .trim_end_matches('\n')
+            .split('\n')
+            .map(String::from)
+            .collect::<Vec<_>>(),
+        Err(e) => {
+            eprintln!("{path}: {e}");
+            std::process::exit(1)
+        }
+    };
+    let width = lines
+        .iter()
+        .map(|l| UnicodeWidthStr::width(l.as_str()))
+        .max()
+        .unwrap_or(0);
+    Logo {
+        path: path.into(),
+        lines,
+        width,
+    }
 }
 
 pub struct Ui<'a> {

@@ -5,6 +5,7 @@
 //! holds no backslash, backtick or $( ): `$name` and `${name:-default}` replaced, values not
 //! rescanned. tests/emit-vs-bash.sh runs the bash functions and this side by side and diffs them.
 use std::collections::HashMap;
+use std::process::exit;
 
 const FULL_DISK: &str = include_str!("../templates/full_disk.json.in");
 const FREE_SPACE: &str = include_str!("../templates/free_space.json.in");
@@ -225,6 +226,66 @@ pub fn user_credentials(a: &Answers) -> String {
     format!(
         "{{\n    \"encryption_password\": {p},\n    \"root_enc_password\": {h},\n    \"users\": [\n        {{\n            \"enc_password\": {h},\n            \"groups\": [],\n            \"sudo\": true,\n            \"username\": {u}\n        }}\n    ]\n}}\n"
     )
+}
+
+/// `omarchy-wizard-rs emit full_disk|free_space`: the dry-run printout from the configurator's
+/// variables in the environment (the parity test feeds bash and this the same values).
+pub fn main(target: &str) -> ! {
+    let e = |k: &str| std::env::var(k).unwrap_or_default();
+    let n = |k: &str| {
+        e(k).parse::<i64>().unwrap_or_else(|_| {
+            eprintln!("{k}: not a number");
+            exit(2)
+        })
+    };
+    let a = Answers {
+        language: e("language"),
+        keyboard: e("keyboard"),
+        keyboard_label: e("keyboard_label"),
+        keyboard_input_method: e("keyboard_input_method"),
+        keyboard_xkb_layout: e("keyboard_xkb_layout"),
+        defer_provisioning: e("defer_provisioning") == "true",
+        timezone: e("timezone"),
+        username: e("username"),
+        password: e("password"),
+        password_hash: e("password_hash"),
+        hostname: e("hostname"),
+    };
+    let b = Build {
+        kernel: e("kernel_choice"),
+        arch: e("iso_arch"),
+        settings_package: e("OMARCHY_SETTINGS_PACKAGE"),
+        runtime_package: e("OMARCHY_RUNTIME_PACKAGE"),
+    };
+    let t = match target {
+        "full_disk" => Target::FullDisk {
+            disk: e("disk"),
+            size: n("disk_size"),
+        },
+        "free_space" => Target::FreeSpace {
+            disk: e("disk"),
+            plan: FreePlan {
+                needs_mklabel: e("needs_mklabel") == "true",
+                efi_start_b: n("EFI_START_B"),
+                efi_end_b: n("EFI_END_B"),
+                root_start_b: n("ROOT_START_B"),
+                root_end_b: n("ROOT_END_B"),
+            },
+        },
+        _ => {
+            eprintln!("emit: full_disk or free_space");
+            exit(2)
+        }
+    };
+    let conf = user_configuration(&a, &b, &t).unwrap_or_else(|e| {
+        eprintln!("emit: {e}");
+        exit(1)
+    });
+    print!(
+        "User Configuration:\n{conf}\n\nUser Credentials:\n{}",
+        user_credentials(&a)
+    );
+    exit(0)
 }
 
 #[cfg(test)]

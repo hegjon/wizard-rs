@@ -12,10 +12,12 @@
 //! printed, resume_stage=user; rerun with them exported and resume_stage=user), 76 try mode
 //! picked on the greeter.
 
+use crate::disk::{self, Wizard};
+use crate::emit;
 use crate::form::{self, UserErr};
 use crate::i18n::{self, read_json, Form, Iso, Locale};
+use crate::term::{self, leave, Term};
 use crate::ui::{self, Choose, Confirm, Filter, Greeter, Input, Ui, R};
-use crate::{emit, leave, open_term, Term, Wizard};
 use ratatui::style::Color;
 use std::collections::HashMap;
 use std::io::Write;
@@ -141,7 +143,7 @@ fn language_default(path: &str, lang: &str, field: &str) -> Option<String> {
 }
 
 fn is_console_tty() -> bool {
-    let fd = crate::TTY_FD.load(std::sync::atomic::Ordering::Relaxed);
+    let fd = term::TTY_FD.load(std::sync::atomic::Ordering::Relaxed);
     let fd = if fd >= 0 { fd } else { 0 };
     let p = unsafe { libc::ttyname(fd) };
     if p.is_null() {
@@ -569,7 +571,7 @@ pub fn main() -> ! {
     let presets = preset_file(&env_or("PRESET_FILE", &format!("{share}/preset.json")));
     let resume = env("resume_stage");
 
-    let logo = crate::load_logo(&f["logo"]);
+    let logo = ui::load_logo(&f["logo"]);
 
     // The timezone list and the geo guess run while the visitor reads the greeter.
     let geo = std::thread::spawn(|| {
@@ -638,7 +640,7 @@ pub fn main() -> ! {
         }
     }
 
-    let mut term = open_term().unwrap_or_else(|e| {
+    let mut term = term::open().unwrap_or_else(|e| {
         eprintln!("/dev/tty: {e}");
         exit(1)
     });
@@ -769,7 +771,7 @@ pub fn main() -> ! {
     }
 
     // The disk step: the prototype's wizard, on the same terminal.
-    let disks = crate::disks(&s.f["lsblk"], &s.iso).unwrap_or_else(|m| quit(ui.term, 1, &m));
+    let disks = disk::disks(&s.f["lsblk"], &s.iso).unwrap_or_else(|m| quit(ui.term, 1, &m));
     let t = s.iso.clone();
     // a deferred install always takes the whole disk
     let free = if s.a.defer_provisioning {
