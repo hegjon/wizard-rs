@@ -2,7 +2,8 @@
 //! input, confirm, the summary table and the greeter. Text inputs see raw
 //! key events, so h/j/k/l/g/G/y/n type letters there instead of moving.
 
-use crate::term::Term;
+use crate::i18n::Iso;
+use crate::term::{self, Term};
 use ratatui::crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::layout::{Constraint, Flex, Layout, Rect};
 use ratatui::prelude::Frame;
@@ -29,28 +30,19 @@ pub const NORMAL: Color = Color::Reset;
 /// `--foreground 1`: warnings
 pub const RED: Color = Color::Indexed(1);
 
-/// A prompt's outcome: gum's exit 0, 1 (Esc) and 130 (Ctrl+C).
+/// Why a prompt ended without an answer: gum's exit 1 (Esc) and 130 (Ctrl+C).
 #[derive(Debug, PartialEq)]
-pub enum R<T> {
-    Ok(T),
+pub enum Stop {
     Back,
     Sig,
 }
-
-impl<T> R<T> {
-    pub fn map<U>(self, f: impl FnOnce(T) -> U) -> R<U> {
-        match self {
-            R::Ok(v) => R::Ok(f(v)),
-            R::Back => R::Back,
-            R::Sig => R::Sig,
-        }
-    }
-}
+use Stop::{Back, Sig};
 
 pub trait Prompt {
     type Out;
     fn render(&mut self, fr: &mut Frame, a: Rect);
-    fn key(&mut self, k: &KeyEvent) -> Option<R<Self::Out>>;
+    /// The answer, or why there is none, once a key settles it.
+    fn key(&mut self, k: &KeyEvent) -> Option<Result<Self::Out, Stop>>;
 }
 
 fn ctrl(k: &KeyEvent, c: char) -> bool {
@@ -318,16 +310,53 @@ pub fn load_logo(path: &str) -> Logo {
     }
 }
 
-pub struct Ui<'a> {
-    pub term: &'a mut Term,
-    pub logo: &'a Logo,
+/// The terminal and the logo every screen is drawn under.
+pub struct Ui {
+    term: Term,
+    pub logo: Logo,
 }
 
-impl Ui<'_> {
+impl Ui {
+    /// Takes the terminal; exits when there is none.
+    pub fn open(logo: Logo) -> Ui {
+        let term = term::open().unwrap_or_else(|e| {
+            eprintln!("/dev/tty: {e}");
+            std::process::exit(1)
+        });
+        Ui { term, logo }
+    }
+
+    /// Gives the terminal back.
+    pub fn leave(&mut self) {
+        term::leave(&mut self.term);
+    }
+
+    /// Gives the terminal back, then exits with `code`, printing `msg` (if any) to stderr.
+    pub fn quit(&mut self, code: i32, msg: &str) -> ! {
+        self.leave();
+        if !msg.is_empty() {
+            eprintln!("{msg}");
+        }
+        std::process::exit(code)
+    }
+
+    /// The user gave up: the configurator's abort(), its message and the retry hint
+    /// at the steps' column under the screen the prompt left behind; exit 1.
+    pub fn abort(&mut self, iso: &Iso) -> ! {
+        let retry = iso.t("abort.retry", &["./.automated_script.sh"]);
+        let msg = last_frame_with(
+            self.logo.width,
+            &[iso.t("abort.default", &[]), String::new(), retry],
+        );
+        self.leave();
+        eprint!("{msg}");
+        std::process::exit(1)
+    }
+
     /// Draw the step and run one prompt until it answers.
-    pub fn run<P: Prompt>(&mut self, intro: &[(String, Color)], p: &mut P) -> R<P::Out> {
+    pub fn run<P: Prompt>(&mut self, intro: &[(String, Color)], p: &mut P) -> Result<P::Out, Stop> {
         loop {
-            let logo = self.logo;
+            let logo = &self.logo;
             let mut cut = 0;
             if self
                 .term
@@ -339,7 +368,7 @@ impl Ui<'_> {
                 .map(|f| keep(f.buffer, cut))
                 .is_err()
             {
-                return R::Sig;
+                return Err(Sig);
             }
             use std::sync::atomic::Ordering::Relaxed;
             match event::poll(BLINK) {
@@ -348,34 +377,34 @@ impl Ui<'_> {
                     continue;
                 }
                 Ok(true) => CURSOR_ON.store(true, Relaxed),
-                Err(_) => return R::Sig,
+                Err(_) => return Err(Sig),
             }
             match event::read() {
                 Ok(Event::Key(k)) if k.kind == KeyEventKind::Press => {
                     if ctrl(&k, 'c') {
                         keep_prompt();
-                        return R::Sig;
+                        return Err(Sig);
                     }
                     if let Some(r) = p.key(&k) {
                         return r;
                     }
                 }
                 Ok(_) => {}
-                Err(_) => return R::Sig, // the tty went away
+                Err(_) => return Err(Sig), // the tty went away
             }
         }
     }
 
     /// The welcome: true when the visitor asked to just try.
-    pub fn greeter(&mut self, g: &mut Greeter, ready: &str) -> R<bool> {
+    pub fn greeter(&mut self, g: &mut Greeter, ready: &str) -> Result<bool, Stop> {
         let mut marked = false;
         let mut anim: Option<std::process::Child> = None;
         let r = loop {
-            let logo = self.logo;
+            let logo = &self.logo;
             let mut below = 0;
             match self.term.draw(|fr| below = g.render(fr, logo)) {
                 Ok(f) => keep(f.buffer, f.area.y),
-                Err(_) => break R::Sig,
+                Err(_) => break Err(Sig),
             }
             if !marked {
                 // The ready marker tells the boot splash it can let go.
@@ -387,24 +416,24 @@ impl Ui<'_> {
             }
             if anim.is_none() {
                 let cols = self.term.size().map_or(0, |a| a.width);
-                anim = colorshift(self.term, &logo.path, below, cols);
+                anim = colorshift(&mut self.term, &logo.path, below, cols);
             }
             match event::read() {
                 Ok(Event::Key(k)) if k.kind == KeyEventKind::Press => {
                     if ctrl(&k, 'c') {
-                        break R::Sig;
+                        break Err(Sig);
                     }
                     if let Some(r) = g.key(&k) {
                         break r;
                     }
                 }
                 // Laid out again for the new size, with the animation started over on it.
-                Ok(Event::Resize(..)) => stop(self.term, &mut anim),
+                Ok(Event::Resize(..)) => stop(&mut self.term, &mut anim),
                 Ok(_) => {}
-                Err(_) => break R::Sig,
+                Err(_) => break Err(Sig),
             }
         };
-        stop(self.term, &mut anim);
+        stop(&mut self.term, &mut anim);
         r
     }
 }
@@ -565,11 +594,11 @@ impl Greeter {
         top + lh
     }
 
-    fn key(&mut self, k: &KeyEvent) -> Option<R<bool>> {
+    fn key(&mut self, k: &KeyEvent) -> Option<Result<bool, Stop>> {
         let can_try = self.try_.is_some();
         match k.code {
-            KeyCode::Enter => Some(R::Ok(self.sel == 1)),
-            KeyCode::Char(' ') if can_try => Some(R::Ok(true)),
+            KeyCode::Enter => Some(Ok(self.sel == 1)),
+            KeyCode::Char(' ') if can_try => Some(Ok(true)),
             KeyCode::Down | KeyCode::Up | KeyCode::Tab if can_try => {
                 self.sel = 1 - self.sel;
                 None
@@ -710,10 +739,10 @@ impl Prompt for Choose {
         fr.render_widget(Paragraph::new(lines), a);
     }
 
-    fn key(&mut self, k: &KeyEvent) -> Option<R<usize>> {
+    fn key(&mut self, k: &KeyEvent) -> Option<Result<usize, Stop>> {
         match k.code {
-            KeyCode::Enter if !self.items.is_empty() => Some(R::Ok(self.cur)),
-            KeyCode::Esc => Some(R::Back),
+            KeyCode::Enter if !self.items.is_empty() => Some(Ok(self.cur)),
+            KeyCode::Esc => Some(Err(Back)),
             _ => {
                 step(&mut self.cur, self.items.len(), k, true, self.gum);
                 None
@@ -853,15 +882,15 @@ impl Prompt for Filter {
         fr.render_widget(Paragraph::new(lines), a);
     }
 
-    fn key(&mut self, k: &KeyEvent) -> Option<R<usize>> {
+    fn key(&mut self, k: &KeyEvent) -> Option<Result<usize, Stop>> {
         if let Some(c) = typed(k) {
             self.query.push(c);
             self.refilter();
             return None;
         }
         match k.code {
-            KeyCode::Enter => return self.hits.get(self.cur).map(|&i| R::Ok(i)),
-            KeyCode::Esc => return Some(R::Back),
+            KeyCode::Enter => return self.hits.get(self.cur).map(|&i| Ok(i)),
+            KeyCode::Esc => return Some(Err(Back)),
             KeyCode::Backspace => {
                 self.query.pop();
                 self.refilter();
@@ -950,7 +979,7 @@ impl Prompt for Input {
         fr.render_widget(Paragraph::new(lines), a);
     }
 
-    fn key(&mut self, k: &KeyEvent) -> Option<R<String>> {
+    fn key(&mut self, k: &KeyEvent) -> Option<Result<String, Stop>> {
         if let Some(c) = typed(k) {
             self.value.insert(self.pos, c);
             self.pos += 1;
@@ -958,8 +987,8 @@ impl Prompt for Input {
             return None;
         }
         match k.code {
-            KeyCode::Enter => return Some(R::Ok(self.value())),
-            KeyCode::Esc => return Some(R::Back),
+            KeyCode::Enter => return Some(Ok(self.value())),
+            KeyCode::Esc => return Some(Err(Back)),
             KeyCode::Backspace if self.pos > 0 => {
                 self.pos -= 1;
                 self.value.remove(self.pos);
@@ -1157,12 +1186,12 @@ impl Prompt for Confirm {
         );
     }
 
-    fn key(&mut self, k: &KeyEvent) -> Option<R<bool>> {
+    fn key(&mut self, k: &KeyEvent) -> Option<Result<bool, Stop>> {
         match (k.code, typed(k)) {
-            (KeyCode::Enter, _) => Some(R::Ok(self.val)),
-            (KeyCode::Esc, _) => Some(R::Ok(false)),
-            (_, Some('y' | 'Y')) => Some(R::Ok(true)),
-            (_, Some('n' | 'N')) => Some(R::Ok(false)),
+            (KeyCode::Enter, _) => Some(Ok(self.val)),
+            (KeyCode::Esc, _) => Some(Ok(false)),
+            (_, Some('y' | 'Y')) => Some(Ok(true)),
+            (_, Some('n' | 'N')) => Some(Ok(false)),
             (KeyCode::Left | KeyCode::Right | KeyCode::Tab | KeyCode::BackTab, _)
             | (_, Some('h' | 'l')) => {
                 self.val = !self.val;
@@ -1201,8 +1230,8 @@ mod tests {
             assert_eq!(i.key(&press(KeyCode::Char(c))), None);
         }
         assert_eq!(i.key(&press(KeyCode::Backspace)), None);
-        assert_eq!(i.key(&press(KeyCode::Enter)), Some(R::Ok("jkhlgGy".into())));
-        assert_eq!(i.key(&press(KeyCode::Esc)), Some(R::Back));
+        assert_eq!(i.key(&press(KeyCode::Enter)), Some(Ok("jkhlgGy".into())));
+        assert_eq!(i.key(&press(KeyCode::Esc)), Some(Err(Back)));
     }
 
     #[test]
@@ -1212,16 +1241,16 @@ mod tests {
         f.key(&press(KeyCode::Char('j'))); // no hits; j types, does not move
         assert_eq!(f.key(&press(KeyCode::Backspace)), None);
         f.key(&press(KeyCode::Char('g')));
-        assert_eq!(f.key(&press(KeyCode::Enter)), Some(R::Ok(1)));
+        assert_eq!(f.key(&press(KeyCode::Enter)), Some(Ok(1)));
     }
 
     #[test]
     fn confirm_keys() {
         let mut c = Confirm::new("?".into(), "Yes".into(), "No".into());
         assert_eq!(c.key(&press(KeyCode::Right)), None);
-        assert_eq!(c.key(&press(KeyCode::Enter)), Some(R::Ok(false)));
-        assert_eq!(c.key(&press(KeyCode::Char('y'))), Some(R::Ok(true)));
-        assert_eq!(c.key(&press(KeyCode::Esc)), Some(R::Ok(false)));
+        assert_eq!(c.key(&press(KeyCode::Enter)), Some(Ok(false)));
+        assert_eq!(c.key(&press(KeyCode::Char('y'))), Some(Ok(true)));
+        assert_eq!(c.key(&press(KeyCode::Esc)), Some(Ok(false)));
     }
 
     #[test]
@@ -1238,7 +1267,7 @@ mod tests {
         c.key(&press(KeyCode::Char('k')));
         c.key(&press(KeyCode::Up));
         assert_eq!(c.cur, 0);
-        assert_eq!(c.key(&press(KeyCode::Esc)), Some(R::Back));
+        assert_eq!(c.key(&press(KeyCode::Esc)), Some(Err(Back)));
     }
 
     #[test]

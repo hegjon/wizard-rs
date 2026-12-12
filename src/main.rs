@@ -18,11 +18,10 @@ mod i18n;
 mod term;
 mod ui;
 
-use disk::Wizard;
 use i18n::Iso;
 use std::collections::HashMap;
 use std::process::exit;
-use ui::Ui;
+use ui::{Stop, Ui};
 
 fn flags() -> HashMap<String, String> {
     let mut f: HashMap<String, String> = [
@@ -73,27 +72,22 @@ fn main() {
         exit(1)
     });
 
-    let mut term = term::open().unwrap_or_else(|e| {
-        eprintln!("/dev/tty: {e}");
-        exit(1)
-    });
-    let mut wz = Wizard::new(t, f["uefi"].clone(), f["free"].clone(), disks);
-    wz.run(&mut Ui {
-        term: &mut term,
-        logo: &logo,
-    });
-    term::leave(&mut term);
-    drop(term);
-    match wz.done.unwrap() {
-        Ok(target) => {
-            let out = serde_json::json!({"disk": wz.disk, "install_target": target});
+    let mut ui = Ui::open(logo);
+    let pick = disk::Select {
+        t: &t,
+        disks: &disks,
+        uefi: &f["uefi"],
+        free: &f["free"],
+        language: "",
+    }
+    .run(&mut ui);
+    match pick {
+        Ok(p) => {
+            ui.leave();
+            let out = serde_json::json!({"disk": p.disk, "install_target": p.target});
             println!("{out}");
         }
-        Err(code) => {
-            if code == 1 {
-                eprintln!("{}", wz.t.t("abort.default", &[]));
-            }
-            exit(code)
-        }
+        Err(Stop::Back) => ui.quit(1, &t.t("abort.default", &[])),
+        Err(Stop::Sig) => ui.quit(130, ""),
     }
 }

@@ -1,7 +1,7 @@
 //! The disk screens (disk_form, install_mode_form, confirm_disk_overwrite / select_installation)
 //! and what they list: lsblk's tree, the install candidates and each disk's description.
 use crate::i18n::Iso;
-use crate::ui::{self, Ui, R};
+use crate::ui::{self, Choose, Confirm, Stop, Ui};
 use ratatui::style::Color;
 use serde_json::Value;
 use std::process::Command;
@@ -244,138 +244,147 @@ fn boot_disk(devs: &[Dev]) -> String {
     }
 }
 
-#[derive(Clone, Copy, PartialEq)]
-enum Scr {
-    Disk,
-    Mode,
-    Confirm,
-}
+// ---------------------------------------------------------------- screens
 
-/// A disk screen's prompt: a list (with each item's value) or the overwrite confirm.
-enum Widget {
-    Select(ui::Choose, Vec<String>),
-    Confirm(ui::Confirm),
-}
-
-pub struct Wizard {
-    pub t: Iso,
-    uefi: String,
-    free: String,
-    disks: Vec<Dev>,
-    pub only: bool,
-    scr: Scr,
-    intro: Vec<(String, Color)>, // the text above the prompt, blank-line separated
-    w: Widget,
+/// What the disk screens settle on.
+pub struct Install {
     pub disk: String,
-    mode: String,
-    mode_ask: bool,
-    pub done: Option<Result<String, i32>>, // Ok(install_target) | Err(exit code)
-    /// `$OMARCHY_DISK_NOTICE` (the configurator's --disk-notice): firmware notice and
-    /// shared-ESP warning lines for the overwrite confirm
-    notice_cmd: String,
-    pub language: String,
-    /// the firmware lines, staged once
-    firmware: Option<Vec<(String, Color)>>,
+    /// install_target: full_disk or free_space
+    pub target: &'static str,
+    /// the one candidate disk, picked without a list (the configurator's only_disk)
+    pub only: bool,
 }
 
-impl Wizard {
-    pub fn new(t: Iso, uefi: String, free: String, disks: Vec<Dev>) -> Wizard {
-        Wizard {
-            t,
-            uefi,
-            free,
-            disks,
-            only: false,
-            scr: Scr::Disk,
-            intro: vec![],
-            w: Widget::Select(ui::Choose::new(String::new(), vec![], 0, 0), vec![]),
-            disk: String::new(),
-            mode: String::new(),
-            mode_ask: false,
-            done: None,
-            notice_cmd: std::env::var("OMARCHY_DISK_NOTICE").unwrap_or_default(),
-            language: String::new(),
-            firmware: None,
+/// select_installation and what it works from.
+pub struct Select<'a> {
+    pub t: &'a Iso,
+    pub disks: &'a [Dev],
+    /// -uefi and -free: auto, yes or no
+    pub uefi: &'a str,
+    pub free: &'a str,
+    /// the installer's language, for the notice command
+    pub language: &'a str,
+}
+
+/// A huh-style list under one paragraph of text: the cursor stops at the ends.
+fn select(
+    ui: &mut Ui,
+    text: String,
+    title: String,
+    items: Vec<String>,
+    cur: usize,
+) -> Result<usize, Stop> {
+    let mut c = Choose::new(title, items, cur, usize::MAX);
+    c.gum = false;
+    ui.run(&[(text, ui::NORMAL)], &mut c)
+}
+
+impl Select<'_> {
+    /// select_installation: the disk, then its mode and the overwrite confirm, until one of
+    /// them settles it. Err(Back) is a "No" to overwriting the only disk, Err(Sig) Ctrl+C.
+    pub fn run(&self, ui: &mut Ui) -> Result<Install, Stop> {
+        let only = self.disks.len() == 1;
+        let mut firmware = None;
+        let mut i = 0;
+        loop {
+            i = self.disk_form(ui, i)?;
+            let disk = &self.disks[i];
+            let install = |target| Install {
+                disk: disk.name.clone(),
+                target,
+                only,
+            };
+            loop {
+                let (target, asked) = self.install_mode_form(ui, &disk.name, only)?;
+                match target {
+                    "other_disk" => break,
+                    // run_partition_decide is out of the prototype's scope
+                    "free_space" => return Ok(install(target)),
+                    _ => {}
+                }
+                if self.confirm_overwrite(ui, disk, only, &mut firmware)? {
+                    return Ok(install(target));
+                }
+                // "No" goes back to the mode picker, else to the disk list; with neither to
+                // go back to, it gives up
+                if !asked {
+                    if only {
+                        return Err(Stop::Back);
+                    }
+                    break;
+                }
+            }
         }
     }
 
-    /// One paragraph of text and a blank line above the prompt.
-    fn say(&mut self, text: String) {
-        self.intro = vec![(text, ui::NORMAL), (String::new(), ui::NORMAL)];
-    }
-
-    /// A huh-style list: the cursor stops at the ends.
-    fn select(&mut self, title: String, opts: Vec<(String, String)>, value: &str) {
-        let cur = opts.iter().position(|o| o.1 == value).unwrap_or(0);
-        let (labels, values) = opts.into_iter().unzip();
-        let mut c = ui::Choose::new(title, labels, cur, usize::MAX);
-        c.gum = false;
-        self.w = Widget::Select(c, values);
-    }
-
-    /// disk_form: skipped (only_disk) with one candidate.
-    fn to_disk(&mut self) {
+    /// disk_form: the picked disk's index. A single candidate is not asked about; Esc asks again.
+    fn disk_form(&self, ui: &mut Ui, cur: usize) -> Result<usize, Stop> {
         if self.disks.len() == 1 {
-            self.disk = self.disks[0].name.clone();
-            self.only = true;
-            return self.to_mode_or_confirm();
+            return Ok(0);
         }
-        self.scr = Scr::Disk;
-        self.say(self.t.t("disk.intro", &[]));
-        let opts = self
-            .disks
-            .iter()
-            .map(|d| (disk_info(d), d.name.clone()))
-            .collect();
-        let (title, cur) = (self.t.t("disk.header", &[]), self.disk.clone());
-        self.select(title, opts, &cur);
+        loop {
+            let items = self.disks.iter().map(disk_info).collect();
+            let (text, title) = (self.t.t("disk.intro", &[]), self.t.t("disk.header", &[]));
+            match select(ui, text, title, items, cur) {
+                Err(Stop::Back) => {}
+                r => return r,
+            }
+        }
     }
 
-    /// select_installation's loop head: the mode picker, or straight to the confirm.
-    fn to_mode_or_confirm(&mut self) {
+    /// install_mode_form: the install target and whether it was asked for. Esc is "other_disk".
+    fn install_mode_form(
+        &self,
+        ui: &mut Ui,
+        disk: &str,
+        only: bool,
+    ) -> Result<(&'static str, bool), Stop> {
         // requires_full_disk_install: no partition table or no free region
-        if !has_free_region(&self.disk, &self.free) {
-            self.mode = "full_disk".into();
-            self.mode_ask = false;
-            return self.to_confirm();
+        if !has_free_region(disk, self.free) {
+            return Ok(("full_disk", false));
         }
-        // install_mode_form: free space is UEFI-only; a single choice is no choice
-        let mut choices = vec!["full_disk"];
-        if uefi(&self.uefi) {
-            choices.push("free_space");
+        // free space is UEFI-only; a single choice is no choice
+        let mut choices = vec![("full_disk", "mode.fullDisk")];
+        if uefi(self.uefi) {
+            choices.push(("free_space", "mode.freeSpace"));
         }
-        if !self.only {
-            choices.push("other_disk");
+        if !only {
+            choices.push(("other_disk", "mode.otherDisk"));
         }
         if choices.len() == 1 {
-            self.mode = "full_disk".into();
-            self.mode_ask = false;
-            return self.to_confirm();
+            return Ok(("full_disk", false));
         }
-        let label = |c: &str| match c {
-            "full_disk" => self.t.t("mode.fullDisk", &[]),
-            "free_space" => self.t.t("mode.freeSpace", &[]),
-            _ => self.t.t("mode.otherDisk", &[]),
-        };
-        let opts = choices.iter().map(|c| (label(c), c.to_string())).collect();
-        self.mode_ask = true;
-        self.scr = Scr::Mode;
-        self.say(self.t.t("mode.intro", &[]));
-        let title = self.t.t("mode.header", &[&self.disk]);
-        self.select(title, opts, "full_disk");
+        let items = choices.iter().map(|c| self.t.t(c.1, &[])).collect();
+        let (text, title) = (
+            self.t.t("mode.intro", &[]),
+            self.t.t("mode.header", &[disk]),
+        );
+        match select(ui, text, title, items, 0) {
+            Ok(i) => Ok((choices[i].0, true)),
+            Err(Stop::Back) => Ok(("other_disk", true)),
+            Err(Stop::Sig) => Err(Stop::Sig),
+        }
     }
 
-    /// confirm_disk_overwrite's notices, from the configurator: `fw\t…` lines (the first in red,
-    /// as render_firmware_notice), then `warn\t…` (red) and `detail\t…` for a shared ESP.
-    fn notices(&mut self) -> (Vec<(String, Color)>, bool) {
-        if self.notice_cmd.is_empty() {
+    /// confirm_disk_overwrite's notices, from the configurator (`$OMARCHY_DISK_NOTICE`, its
+    /// --disk-notice): `fw\t…` lines (the first in red, as render_firmware_notice), then
+    /// `warn\t…` (red) and `detail\t…` for a shared ESP. The firmware lines are staged once,
+    /// into `firmware`. Returns the lines and whether the ESP is shared.
+    fn notices(
+        &self,
+        disk: &str,
+        only: bool,
+        firmware: &mut Option<Vec<(String, Color)>>,
+    ) -> (Vec<(String, Color)>, bool) {
+        let cmd = std::env::var("OMARCHY_DISK_NOTICE").unwrap_or_default();
+        if cmd.is_empty() {
             return (vec![], false);
         }
-        let want_fw = self.firmware.is_none();
-        let out = std::process::Command::new(&self.notice_cmd)
-            .args(["--disk-notice", &self.disk])
-            .env("language", &self.language)
-            .env("only_disk", self.only.to_string())
+        let want_fw = firmware.is_none();
+        let out = Command::new(cmd)
+            .args(["--disk-notice", disk])
+            .env("language", self.language)
+            .env("only_disk", only.to_string())
             .env("OMARCHY_NOTICE_FIRMWARE", if want_fw { "1" } else { "0" })
             .stdin(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
@@ -397,100 +406,37 @@ impl Wizard {
                 _ => {}
             }
         }
-        if want_fw {
-            if !fw.is_empty() {
-                fw.push((String::new(), ui::NORMAL));
-            }
-            self.firmware = Some(fw);
+        if !fw.is_empty() {
+            fw.push((String::new(), ui::NORMAL));
         }
+        let mut lines = firmware.get_or_insert(fw).clone();
         let shared = !warn.is_empty();
         if shared {
             warn.push((String::new(), ui::NORMAL));
         }
-        let mut lines = self.firmware.clone().unwrap_or_default();
         lines.extend(warn);
         (lines, shared)
     }
 
-    fn to_confirm(&mut self) {
-        let d = self
-            .disks
-            .iter()
-            .find(|d| d.name == self.disk)
-            .cloned()
-            .unwrap_or_default();
-        self.scr = Scr::Confirm;
-        let (mut lines, shared) = self.notices();
-        self.say(self.t.t("overwrite.warning", &[]));
-        lines.append(&mut self.intro);
-        self.intro = lines;
-        let mut c = ui::Confirm::new(
-            self.t.t("overwrite.prompt", &[&disk_info(&d)]),
+    /// confirm_disk_overwrite, under its notices. Esc is "No".
+    fn confirm_overwrite(
+        &self,
+        ui: &mut Ui,
+        disk: &Dev,
+        only: bool,
+        firmware: &mut Option<Vec<(String, Color)>>,
+    ) -> Result<bool, Stop> {
+        let (mut intro, shared) = self.notices(&disk.name, only, firmware);
+        intro.push((self.t.t("overwrite.warning", &[]), ui::NORMAL));
+        let mut c = Confirm::new(
+            self.t.t("overwrite.prompt", &[&disk_info(disk)]),
             self.t.t("install.yes", &[]),
             self.t.t("common.change", &[]),
         );
         c.center = true;
         // gum confirm --default=false under a shared-ESP warning
         c.val = !shared;
-        self.w = Widget::Confirm(c);
-    }
-
-    /// Esc: the disk list asks again; the mode picker goes back to the disk list
-    /// ("other_disk"); on the confirm it is a "No".
-    fn back(&mut self) {
-        match self.scr {
-            Scr::Disk => self.to_disk(),
-            Scr::Mode => {
-                self.mode = "other_disk".into();
-                self.after_mode()
-            }
-            Scr::Confirm => self.next(String::new(), false),
-        }
-    }
-
-    /// Enter: `v` is the list's value, `yes` the confirm's answer.
-    fn next(&mut self, v: String, yes: bool) {
-        match self.scr {
-            Scr::Disk => {
-                self.disk = v;
-                self.to_mode_or_confirm()
-            }
-            Scr::Mode => {
-                self.mode = v;
-                self.after_mode()
-            }
-            Scr::Confirm if yes => self.done = Some(Ok(self.mode.clone())),
-            Scr::Confirm if self.mode_ask => self.to_mode_or_confirm(),
-            Scr::Confirm if self.only => self.done = Some(Err(1)),
-            Scr::Confirm => self.to_disk(),
-        }
-    }
-
-    fn after_mode(&mut self) {
-        match self.mode.as_str() {
-            "other_disk" => self.to_disk(),
-            // run_partition_decide is out of the prototype's scope
-            "free_space" => self.done = Some(Ok("free_space".into())),
-            _ => self.to_confirm(),
-        }
-    }
-
-    /// Run the screens from the disk list until one of them finishes the wizard; Ctrl+C is exit 130.
-    pub fn run(&mut self, ui: &mut Ui) {
-        self.to_disk();
-        while self.done.is_none() {
-            let r = match &mut self.w {
-                Widget::Select(c, values) => {
-                    ui.run(&self.intro, c).map(|i| (values[i].clone(), false))
-                }
-                Widget::Confirm(c) => ui.run(&self.intro, c).map(|yes| (String::new(), yes)),
-            };
-            match r {
-                R::Ok((v, yes)) => self.next(v, yes),
-                R::Back => self.back(),
-                R::Sig => self.done = Some(Err(130)),
-            }
-        }
+        ui.run(&intro, &mut c)
     }
 }
 
