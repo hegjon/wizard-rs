@@ -4,6 +4,7 @@
 
 use crate::i18n::Catalog;
 use crate::term::{self, Term};
+use ratatui::buffer::Buffer;
 use ratatui::crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::layout::{Constraint, Flex, Layout, Rect};
 use ratatui::prelude::Frame;
@@ -146,136 +147,16 @@ fn frame(fr: &mut Frame, logo: &Logo, intro: &[(String, Color)]) -> Rect {
     rest
 }
 
-thread_local! {
-    /// The last frame drawn, so an abort can leave it on the console as gum does.
-    static LAST: std::cell::RefCell<Option<(ratatui::buffer::Buffer, u16)>> = const { std::cell::RefCell::new(None) };
-}
-
-/// Keep the frame's rows above `cut`: the logo and the step's text, without
-/// the prompt, which gum erases when it exits on Enter or Esc.
-fn keep(b: &ratatui::buffer::Buffer, cut: u16) {
-    LAST.with(|l| *l.borrow_mut() = Some((b.clone(), cut)));
-}
-
-/// Ctrl+C: gum quits with tea.Interrupt, which skips the final (empty) render,
-/// so the prompt stays on screen as last drawn and the abort lines follow it.
-fn keep_prompt() {
-    LAST.with(|l| {
-        if let Some((b, cut)) = l.borrow_mut().as_mut() {
-            let a = b.area;
-            let blank = |y: u16| {
-                (a.left()..a.right())
-                    .all(|x| b[(x, y)].symbol() == " " && b[(x, y)].bg == Color::Reset)
-            };
-            *cut = (a.top()..a.bottom())
-                .rev()
-                .find(|&y| !blank(y))
-                .map_or(*cut, |y| y + 1)
-                .max(*cut);
-        }
-    });
-}
-
-fn sgr_color(c: Color, fg: bool) -> String {
-    let (base, bright) = if fg { (30, 90) } else { (40, 100) };
-    let named = |n: u8| format!("{}", if n < 8 { base + n } else { bright + n - 8 });
-    match c {
-        Color::Reset => format!("{}", if fg { 39 } else { 49 }),
-        Color::Black => named(0),
-        Color::Red => named(1),
-        Color::Green => named(2),
-        Color::Yellow => named(3),
-        Color::Blue => named(4),
-        Color::Magenta => named(5),
-        Color::Cyan => named(6),
-        Color::Gray => named(7),
-        Color::DarkGray => named(8),
-        Color::LightRed => named(9),
-        Color::LightGreen => named(10),
-        Color::LightYellow => named(11),
-        Color::LightBlue => named(12),
-        Color::LightMagenta => named(13),
-        Color::LightCyan => named(14),
-        Color::White => named(15),
-        Color::Indexed(i) => format!("{};5;{i}", if fg { 38 } else { 48 }),
-        Color::Rgb(r, g, b) => format!("{};2;{r};{g};{b}", if fg { 38 } else { 48 }),
-    }
-}
-
-/// The last frame as plain console output, down to its last non-blank row,
-/// with `after` (lines at the steps' column) under it: what gum leaves on
-/// screen when a prompt is interrupted and the configurator prints why.
-pub fn last_frame_with(logo_w: usize, after: &[String]) -> String {
-    let Some((b, cut)) = LAST.with(|l| l.borrow().clone()) else {
-        return after
-            .iter()
-            .map(|l| format!("{}\n", l.trim_start()))
-            .collect();
-    };
+/// The row under the last one with anything drawn on it.
+fn used_rows(b: &Buffer) -> u16 {
     let a = b.area;
-    #[allow(unused_mut)]
-    let mut rows: Vec<String> = Vec::new();
-    for y in a.top()..cut.min(a.bottom()) {
-        let mut out = String::new();
-        let mut cur = Style::new();
-        let mut pending = String::new();
-        let mut skip = 0;
-        for x in a.left()..a.right() {
-            if skip > 0 {
-                skip -= 1;
-                continue;
-            }
-            let c = &b[(x, y)];
-            skip = width(c.symbol()).saturating_sub(1);
-            let st = Style::new().fg(c.fg).bg(c.bg).add_modifier(c.modifier);
-            if c.symbol() == " " && c.bg == Color::Reset && !c.modifier.contains(Modifier::REVERSED)
-            {
-                pending.push(' ');
-                continue;
-            }
-            out.push_str(&pending);
-            pending.clear();
-            if st != cur {
-                let mut codes = vec!["0".to_string()];
-                if c.modifier.contains(Modifier::BOLD) {
-                    codes.push("1".into());
-                }
-                if c.modifier.contains(Modifier::DIM) {
-                    codes.push("2".into());
-                }
-                if c.modifier.contains(Modifier::REVERSED) {
-                    codes.push("7".into());
-                }
-                if c.fg != Color::Reset {
-                    codes.push(sgr_color(c.fg, true));
-                }
-                if c.bg != Color::Reset {
-                    codes.push(sgr_color(c.bg, false));
-                }
-                out.push_str(&format!("\x1b[{}m", codes.join(";")));
-                cur = st;
-            }
-            out.push_str(c.symbol());
-        }
-        if cur != Style::new() {
-            out.push_str("\x1b[0m");
-        }
-        rows.push(out);
-    }
-    let pad = " ".repeat(column(a, logo_w).x as usize);
-    let mut s = String::from("\x1b[H\x1b[2J");
-    for r in rows {
-        s.push_str(&r);
-        s.push('\n');
-    }
-    for l in after {
-        if l.is_empty() {
-            s.push('\n');
-        } else {
-            s.push_str(&format!("{pad}{l}\n"));
-        }
-    }
-    s
+    let blank = |y: u16| {
+        (a.left()..a.right()).all(|x| b[(x, y)].symbol() == " " && b[(x, y)].bg == Color::Reset)
+    };
+    (a.top()..a.bottom())
+        .rev()
+        .find(|&y| !blank(y))
+        .map_or(a.top(), |y| y + 1)
 }
 
 /// The logo's file (for the greeter's animation), its lines and the widest one's width.
@@ -314,6 +195,8 @@ pub fn load_logo(path: &str) -> Logo {
 pub struct Ui {
     term: Term,
     pub logo: Logo,
+    /// The row the terminal is given back from: what is drawn above it stays on screen.
+    cut: u16,
 }
 
 impl Ui {
@@ -323,12 +206,13 @@ impl Ui {
             eprintln!("/dev/tty: {e}");
             std::process::exit(1)
         });
-        Ui { term, logo }
+        Ui { term, logo, cut: 0 }
     }
 
-    /// Gives the terminal back.
+    /// Gives the terminal back, as gum leaves it: the step's text stays, and after a Ctrl+C
+    /// the prompt under it too. What is printed next follows that.
     pub fn leave(&mut self) {
-        term::leave(&mut self.term);
+        term::leave(&mut self.term, self.cut);
     }
 
     /// Gives the terminal back, then exits with `code`, printing `msg` (if any) to stderr.
@@ -341,35 +225,32 @@ impl Ui {
     }
 
     /// The user gave up: the configurator's abort(), its message and the retry hint
-    /// at the steps' column under the screen the prompt left behind; exit 1.
+    /// at the steps' column under what the prompt left on screen; exit 1.
     pub fn abort(&mut self, iso: &Catalog) -> ! {
-        let retry = iso.t("abort.retry", &["./.automated_script.sh"]);
-        let msg = last_frame_with(
-            self.logo.width,
-            &[iso.t("abort.default", &[]), String::new(), retry],
+        let cols = self.term.size().map_or(0, |s| s.width);
+        let pad = " ".repeat(column(Rect::new(0, 0, cols, 1), self.logo.width).x as usize);
+        let (why, retry) = (
+            iso.t("abort.default", &[]),
+            iso.t("abort.retry", &["./.automated_script.sh"]),
         );
-        self.leave();
-        eprint!("{msg}");
-        std::process::exit(1)
+        self.quit(1, &format!("{pad}{why}\n\n{pad}{retry}"))
     }
 
     /// Draw the step and run one prompt until it answers.
     pub fn run<P: Prompt>(&mut self, intro: &[(String, Color)], p: &mut P) -> Result<P::Out, Stop> {
         loop {
             let logo = &self.logo;
-            let mut cut = 0;
-            if self
-                .term
-                .draw(|fr| {
-                    let a = frame(fr, logo, intro);
-                    cut = a.y;
-                    p.render(fr, a)
-                })
-                .map(|f| keep(f.buffer, cut))
-                .is_err()
-            {
+            let mut top = 0;
+            let drawn = self.term.draw(|fr| {
+                let a = frame(fr, logo, intro);
+                top = a.y;
+                p.render(fr, a)
+            });
+            let Ok(end) = drawn.map(|f| used_rows(f.buffer)) else {
                 return Err(Sig);
-            }
+            };
+            // gum erases its prompt when it exits on Enter or Esc
+            self.cut = top;
             use std::sync::atomic::Ordering::Relaxed;
             match event::poll(BLINK) {
                 Ok(false) => {
@@ -382,7 +263,9 @@ impl Ui {
             match event::read() {
                 Ok(Event::Key(k)) if k.kind == KeyEventKind::Press => {
                     if ctrl(&k, 'c') {
-                        keep_prompt();
+                        // gum quits with tea.Interrupt, which skips the final (empty)
+                        // render: the prompt stays on screen as last drawn
+                        self.cut = end.max(top);
                         return Err(Sig);
                     }
                     if let Some(r) = p.key(&k) {
@@ -397,14 +280,15 @@ impl Ui {
 
     /// The welcome: true when the visitor asked to just try.
     pub fn greeter(&mut self, g: &mut Greeter, ready: &str) -> Result<bool, Stop> {
+        // nothing of the greeter stays on screen
+        self.cut = 0;
         let mut marked = false;
         let mut anim: Option<std::process::Child> = None;
         let r = loop {
             let logo = &self.logo;
             let mut below = 0;
-            match self.term.draw(|fr| below = g.render(fr, logo)) {
-                Ok(f) => keep(f.buffer, f.area.y),
-                Err(_) => break Err(Sig),
+            if self.term.draw(|fr| below = g.render(fr, logo)).is_err() {
+                break Err(Sig);
             }
             if !marked {
                 // The ready marker tells the boot splash it can let go.

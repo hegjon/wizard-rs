@@ -1,6 +1,12 @@
 //! The terminal the prompts are drawn on, and giving it back however the wizard ends.
-use ratatui::crossterm::terminal::{self, EnterAlternateScreen, LeaveAlternateScreen};
-use ratatui::crossterm::{cursor, execute};
+//!
+//! The screens are drawn on the main screen, from a cleared one, as the configurator's
+//! draw_screen and gum do; not on the alternate screen, which would take the last screen away
+//! with it. What the wizard leaves on screen stays there, and what is printed next follows it.
+use ratatui::crossterm::cursor::{Hide, MoveTo, Show};
+use ratatui::crossterm::execute;
+use ratatui::crossterm::style::Print;
+use ratatui::crossterm::terminal::{self, Clear, ClearType};
 use ratatui::prelude::{CrosstermBackend, Terminal};
 use std::fs::{File, OpenOptions};
 use std::os::fd::AsRawFd;
@@ -14,12 +20,20 @@ pub type Term = Terminal<CrosstermBackend<File>>;
 
 pub static TTY_FD: AtomicI32 = AtomicI32::new(-1);
 static SAVED: OnceLock<libc::termios> = OnceLock::new();
-const LEAVE_UI: &str = "\x1b[?25h\x1b[?1049l";
+/// For a wizard that is killed or panics: the cursor back, under the screen.
+const GIVE_BACK: &str = "\x1b[?25h\x1b[999;1H\n";
 
-/// Undoes `open`: cooked mode, cursor back, off the alternate screen.
-pub fn leave(term: &mut Term) {
+/// Undoes `open`: cooked mode and the cursor back, at the start of `row` with the screen
+/// erased from there down. A screen that is full to the last row scrolls up a line instead.
+pub fn leave(term: &mut Term, row: u16) {
     let _ = terminal::disable_raw_mode();
-    let _ = execute!(term.backend_mut(), cursor::Show, LeaveAlternateScreen);
+    let rows = term.size().map_or(u16::MAX, |s| s.height);
+    let tty = term.backend_mut();
+    let _ = if row < rows {
+        execute!(tty, MoveTo(0, row), Clear(ClearType::FromCursorDown), Show)
+    } else {
+        execute!(tty, MoveTo(0, rows.saturating_sub(1)), Print("\n"), Show)
+    };
 }
 
 pub fn open() -> std::io::Result<Term> {
@@ -32,7 +46,7 @@ pub fn open() -> std::io::Result<Term> {
         }
     }
     TTY_FD.store(fd, Ordering::SeqCst);
-    // a killed wizard must not leave the console raw and on the alternate screen
+    // a killed wizard must not leave the console raw and without a cursor
     let h = on_signal as extern "C" fn(libc::c_int) as libc::sighandler_t;
     unsafe {
         for s in [libc::SIGTERM, libc::SIGHUP, libc::SIGQUIT] {
@@ -44,7 +58,7 @@ pub fn open() -> std::io::Result<Term> {
         eprintln!("{i}");
     }));
     terminal::enable_raw_mode()?;
-    execute!(f, EnterAlternateScreen, cursor::Hide)?;
+    execute!(f, Hide, MoveTo(0, 0), Clear(ClearType::All))?;
     Terminal::new(CrosstermBackend::new(f))
 }
 
@@ -53,7 +67,7 @@ fn restore(fd: i32) {
         return;
     }
     unsafe {
-        libc::write(fd, LEAVE_UI.as_ptr().cast(), LEAVE_UI.len());
+        libc::write(fd, GIVE_BACK.as_ptr().cast(), GIVE_BACK.len());
         if let Some(t) = SAVED.get() {
             libc::tcsetattr(fd, libc::TCSAFLUSH, t);
         }

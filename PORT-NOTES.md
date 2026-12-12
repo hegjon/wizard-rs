@@ -150,3 +150,39 @@ All 56 runs exited rc=130 (Ctrl+C at the end, as scripted).
 
 The scripts (x200/: session.sh, kfix.sh, matrix.sh, check.py, ...), the kmsgrab shots and per-run verdicts
 were removed from the tree; they are in commit ed2319f (`git show ed2319f --stat`).
+
+## Simplification, 2026-12-12 (no screen change but the exits)
+
+Structure: main.rs split into term.rs and disk.rs; a prompt ends in `Result<T, Stop>` (Back = Esc,
+Sig = Ctrl+C); the disk screens are select_installation's two loops over disk_form, install_mode_form and
+confirm_disk_overwrite; `Ui` owns the terminal; one `Catalog` for both string families.
+Gate: tests/matrix.sh before and after each commit, 41/41 cases cell for cell (tests/visdiff.py).
+
+The screens are drawn on the main screen, not the alternate one. Before, an abort printed the last frame
+back from a saved copy of ratatui's buffer; now the frame is simply still there, the cursor goes under it
+and the abort lines follow. What changed on exit:
+- exit 0, 75 and 76 leave the last step's logo and text (the greeter: a cleared screen), where the
+  alternate screen gave back whatever was on the console before the wizard.
+- stderr carries the three abort lines only (it used to carry the whole redrawn frame).
+- after Ctrl+C on a confirm, the saved-frame replay painted the cell between the two buttons in the
+  focused button's colour. It no longer does.
+
+P14s (Gen 2a), kmscon 10.1.3 on tty3, 121x30, the ISO's configurator in dry mode (p14s/walk.sh), the new
+binary against the ISO's own (HEAD before these commits), kmsgrab shots compared pixel for pixel:
+A 16/16, B 11/13, C 6/17, D 2/2, E 5/6, G 6/9, H 9/11, I 6/7 shots identical. Every difference is the
+cursor's blink phase (one cell), the greeter's animation frame, the password hash's salt in the dry-run
+printout, or the one button-margin cell above (G and H's abort shot).
+
+Against gum 2.0.2 on the same walks, three differences, all older than these commits:
+- Ctrl+C: bubbletea erases the last line of the prompt's view on its way out, and the abort message
+  starts on that line. gum input loses its input line, gum filter its last list row, gum confirm its
+  buttons; gum choose's view ends in an empty line, so nothing shows. The wizard keeps the whole prompt
+  and starts the message one row lower (same as gum on the lists, one row off on the others).
+- Ctrl+C on the review: bash takes any non-zero `gum confirm` as "change" and goes to the language list;
+  the wizard aborts.
+- Ctrl+C on the greeter: the bash greeter dies of the SIGINT (the configurator exits 130, the greeter
+  stays on screen); the wizard aborts on a cleared screen.
+gum filter's keys, probed in tmux: Left/Right/Delete/Home/End/Ctrl+A/Ctrl+E edit the query line (Home and
+End do not move the list), Ctrl+U deletes to the line's start, Ctrl+W a word, Ctrl+K deletes to the
+line's end and moves up. The wizard's filter ignores Left/Right/Delete, moves the list on Home/End,
+clears the query on Ctrl+U/W and only moves up on Ctrl+K.

@@ -22,6 +22,10 @@ Screens are drawn on `/dev/tty`, so `answers=$(omarchy-wizard-rs setup)` capture
 It doesn't use gum and sends no terminal queries (no OSC 11, no DA1),
 so nothing hangs on a console that doesn't answer.
 
+They are drawn on the main screen, from a cleared one, not on the alternate screen.
+When the wizard ends, the last step's text stays on screen, and after Ctrl+C the prompt under it too;
+whatever is printed next (the abort message, the configurator's next step) follows it, as it does after gum.
+
 ## Build
 
 ```sh
@@ -101,18 +105,27 @@ cargo test --release --target x86_64-unknown-linux-musl
 tests/emit-vs-bash.sh        # emit vs the configurator's own JSON writers, cut live out of the configurator
 tests/setup-scenario.sh NAME KEY...   # drive `setup` in a tmux pane
 tests/disk-scenario.sh NAME "ARGS" KEY...   # drive the disk screens in a tmux pane
+tests/matrix.sh BIN OUTDIR   # 40 key scripts: every screen, stdout, stderr and exit code into OUTDIR
+tests/visdiff.py OLD NEW     # compare two matrix runs cell by cell; exit 1 when a screen differs
 ```
 
+`matrix.sh` and `visdiff.py` are the gate for a refactor: run the matrix for the binary before and after, and no screen may differ.
+`p14s/` drives the ISO's configurator in dry mode on a real console (kmscon on tty3) with a screenshot per screen,
+for the wizard, the ISO's own copy of it and gum; `p14s/walk.sh` lists the walks.
+
 `emit-vs-bash.sh` needs an [omarchy-iso](https://github.com/omacom-io/omarchy-iso) checkout (`CONF=`).
-`setup-scenario.sh` also needs an [omarchy](https://github.com/basecamp/omarchy) checkout (`OMARCHY=`, `ISO=`).
+`setup-scenario.sh` and `matrix.sh` also need an [omarchy](https://github.com/basecamp/omarchy) checkout
+(`OMARCHY=`, `ISO=`; for `matrix.sh`, `OMARCHY_SRC=`, `OMARCHY_ISO_SRC=`).
 
 ## Layout
 
 | Path | Contents |
 |---|---|
-| `src/main.rs` | flags, lsblk and disk candidates, the disk screens, terminal setup |
-| `src/flow.rs` | `setup`: the stages before the disk step |
-| `src/ui.rs` | the shared screen frame, list, input and confirm widgets |
+| `src/main.rs` | flags and the three entry points |
+| `src/flow.rs` | `setup`: the stages before the disk step, then the disk step |
+| `src/disk.rs` | lsblk and disk candidates, the disk screens |
+| `src/ui.rs` | the shared screen frame, the greeter, list, filter, input and confirm prompts |
+| `src/term.rs` | taking the terminal and giving it back |
 | `src/form.rs` | keyboard layouts, timezones, hostname |
 | `src/i18n.rs` | the ISO and setup-form catalogs |
 | `src/emit.rs` | JSON output from `templates/` |
@@ -120,7 +133,9 @@ tests/disk-scenario.sh NAME "ARGS" KEY...   # drive the disk screens in a tmux p
 | `i18n/` | the ISO's catalogs |
 | `ref/` | the bash this was ported from, for reference; `keyboard-layouts.sh` is compiled in |
 | `fixtures/` | `lsblk -J` trees for tests |
-| `PORT-NOTES.md` | line-by-line notes on the bash behaviour, and the ThinkPad X200 kmscon results |
+| `PORT-NOTES.md` | line-by-line notes on the bash behaviour, and the ThinkPad X200 and P14s console results |
+| `tests/` | the emit parity test, the tmux scenarios, the refactor gate |
+| `p14s/` | the real-console harness |
 | `bench.py` | startup and step latency against gum and the Go prototype |
 
 ## License

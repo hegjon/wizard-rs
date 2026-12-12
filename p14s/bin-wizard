@@ -2,4 +2,4 @@
 # The configurator's $OMARCHY_WIZARD for a dry run off the ISO: the binary with the extracted i18n and logo.
 W=/var/tmp/wizard-rs
 sub=$1; shift
-exec "$W/bin/omarchy-wizard-rs" "$sub" -i18n "$W/iso/usr/share/omarchy-iso/i18n" -logo /usr/share/omarchy/logo.txt "$@"
+exec "${WIZ_BIN:-$W/bin/omarchy-wizard-rs}" "$sub" -i18n "$W/iso/usr/share/omarchy-iso/i18n" -logo /usr/share/omarchy/logo.txt "$@"

@@ -10,9 +10,10 @@ import os, re, sys
 SGR = re.compile(r"\x1b\[([0-9;]*)m")
 
 
-def cells(line):
-    fg = bg = None
-    attrs = frozenset()
+def cells(line, state):
+    """One line's cells. `state` is the (fg, bg, attrs) the line starts in, updated in place:
+    capture-pane -e carries a colour across lines without repeating its escape."""
+    fg, bg, attrs = state
     out = []
     pos = 0
     for m in list(SGR.finditer(line)) + [None]:
@@ -52,6 +53,7 @@ def cells(line):
             else:
                 attrs = attrs | {p}
             i += 1
+    state[:] = fg, bg, attrs
     norm = []
     for ch, f, b, a in out:
         if ch == " " and b is None and not (a & {4, 7}):
@@ -63,7 +65,8 @@ def cells(line):
 
 
 def load(path):
-    return [cells(l.rstrip("\n")) for l in open(path, encoding="utf-8", errors="replace")]
+    state = [None, None, frozenset()]
+    return [cells(l.rstrip("\n"), state) for l in open(path, encoding="utf-8", errors="replace")]
 
 
 def plain(cs):
