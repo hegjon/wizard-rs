@@ -242,12 +242,9 @@ pub fn zones() -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// omarchy_prompt_timezone's guess: preset, then geo.omarchy.org, then the fallback.
-pub fn guess_timezone(preset: Option<&str>, fallback: Option<&str>) -> Option<String> {
-    if let Some(p) = preset.filter(|p| !p.is_empty()) {
-        return Some(p.into());
-    }
-    let geo = Command::new("curl")
+/// omarchy_prompt_timezone's guess, from geo.omarchy.org.
+pub fn guess_timezone() -> Option<String> {
+    Command::new("curl")
         .args(["-fsS", "--max-time", "5", "https://geo.omarchy.org/"])
         .stderr(std::process::Stdio::null())
         .output()
@@ -259,8 +256,7 @@ pub fn guess_timezone(preset: Option<&str>, fallback: Option<&str>) -> Option<St
                 .and_then(|t| t.as_str())
                 .map(str::to_string)
         })
-        .filter(|t| !t.is_empty());
-    geo.or_else(|| fallback.filter(|f| !f.is_empty()).map(str::to_string))
+        .filter(|t| !t.is_empty())
 }
 
 /// The guess moves to the top when it is a real zone.

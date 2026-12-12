@@ -20,8 +20,14 @@ pub fn code_ok(code: &str) -> bool {
         && region.is_none_or(|r| r.len() == 2 && r.bytes().all(|b| b.is_ascii_uppercase()))
 }
 
-fn kmscon_on() -> bool {
+/// Whether this console is kmscon, which draws CJK and takes its keymap and font at launch.
+pub fn kmscon_on() -> bool {
     std::env::var("OMARCHY_KMSCON").as_deref() == Ok("1")
+}
+
+/// A JSON file's value; None when it can't be read or parsed.
+pub fn read_json(path: &str) -> Option<Value> {
+    serde_json::from_slice(&std::fs::read(path).ok()?).ok()
 }
 
 #[derive(Clone)]
@@ -30,19 +36,16 @@ pub struct Iso {
     map: HashMap<String, String>,
 }
 
-fn flat_strings(path: &str, into: &mut HashMap<String, String>) -> bool {
-    let Ok(b) = std::fs::read(path) else {
-        return false;
-    };
-    let Ok(Value::Object(o)) = serde_json::from_slice::<Value>(&b) else {
-        return false;
+/// The top-level strings of a JSON object file.
+fn flat_strings(path: &str, into: &mut HashMap<String, String>) {
+    let Some(Value::Object(o)) = read_json(path) else {
+        return;
     };
     for (k, v) in o {
         if let Value::String(s) = v {
             into.insert(k, s);
         }
     }
-    true
 }
 
 impl Iso {
@@ -134,10 +137,7 @@ impl Form {
         }
         codes.push("en");
         for c in codes {
-            let Ok(b) = std::fs::read(format!("{omarchy_i18n}/{c}/cli.json")) else {
-                continue;
-            };
-            let Ok(v) = serde_json::from_slice::<Value>(&b) else {
+            let Some(v) = read_json(&format!("{omarchy_i18n}/{c}/cli.json")) else {
                 continue;
             };
             let mut m = HashMap::new();
@@ -166,7 +166,7 @@ pub struct Locale {
 }
 
 pub fn read_locales(path: &str) -> Option<Vec<Locale>> {
-    let v: Value = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
+    let v = read_json(path)?;
     let s = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
     let mut out = vec![];
     match &v {

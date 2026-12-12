@@ -1,5 +1,6 @@
 //! omarchy-wizard-rs: the configurator's disk screens (disk_form, install_mode_form,
-//! confirm_disk_overwrite / select_installation) as one Rust program, without a TUI framework.
+//! confirm_disk_overwrite / select_installation) as one Rust program; `setup` (flow.rs) is the
+//! whole prompt flow in front of them.
 //!
 //! A drop-in twin of ~/Work/wizard-port's omarchy-wizard-proto (Go, Bubble Tea + huh): same flags,
 //! same i18n/<code>.json catalogs, same screens and keys, same output contract:
@@ -23,6 +24,7 @@ use std::fs::{File, OpenOptions};
 use std::os::fd::AsRawFd;
 use std::process::{exit, Command};
 use std::sync::atomic::{AtomicI32, Ordering};
+use std::sync::OnceLock;
 
 use ratatui::crossterm::terminal::{self, EnterAlternateScreen, LeaveAlternateScreen};
 use ratatui::crossterm::{cursor, execute};
@@ -95,9 +97,9 @@ fn disks(fixture: &str, t: &Iso) -> Result<Vec<Dev>, String> {
     Ok(disks)
 }
 
-/// The logo's lines and its widest one; exits when the file can't be read.
-fn load_logo(path: &str) -> (Vec<String>, usize) {
-    let logo = match std::fs::read_to_string(path) {
+/// The logo; exits when the file can't be read.
+fn load_logo(path: &str) -> ui::Logo {
+    let lines = match std::fs::read_to_string(path) {
         Ok(s) => s
             .trim_end_matches('\n')
             .split('\n')
@@ -108,12 +110,16 @@ fn load_logo(path: &str) -> (Vec<String>, usize) {
             exit(1)
         }
     };
-    let w = logo
+    let width = lines
         .iter()
         .map(|l| UnicodeWidthStr::width(l.as_str()))
         .max()
         .unwrap_or(0);
-    (logo, w)
+    ui::Logo {
+        path: path.into(),
+        lines,
+        width,
+    }
 }
 
 /// One lsblk run for the whole tree, where get_disk_info runs four per disk.
@@ -300,7 +306,7 @@ fn boot_disk(devs: &[Dev]) -> String {
 type Term = Terminal<CrosstermBackend<File>>;
 
 static TTY_FD: AtomicI32 = AtomicI32::new(-1);
-static mut SAVED: Option<libc::termios> = None;
+static SAVED: OnceLock<libc::termios> = OnceLock::new();
 const LEAVE_UI: &str = "\x1b[?25h\x1b[?1049l";
 
 /// Undoes open_term: cooked mode, cursor back, off the alternate screen.
@@ -315,7 +321,7 @@ fn open_term() -> std::io::Result<Term> {
     unsafe {
         let mut t: libc::termios = std::mem::zeroed();
         if libc::tcgetattr(fd, &mut t) == 0 {
-            SAVED = Some(t);
+            let _ = SAVED.set(t);
         }
     }
     TTY_FD.store(fd, Ordering::SeqCst);
@@ -341,8 +347,7 @@ fn restore(fd: i32) {
     }
     unsafe {
         libc::write(fd, LEAVE_UI.as_ptr().cast(), LEAVE_UI.len());
-        #[allow(static_mut_refs)]
-        if let Some(t) = SAVED.as_ref() {
+        if let Some(t) = SAVED.get() {
             libc::tcsetattr(fd, libc::TCSAFLUSH, t);
         }
     }
@@ -747,7 +752,7 @@ fn main() {
     }
     let f = flags();
     let t = Iso::read(&f["i18n"], &f["lang"]);
-    let (logo, logo_w) = load_logo(&f["logo"]);
+    let logo = load_logo(&f["logo"]);
     let disks = disks(&f["lsblk"], &t).unwrap_or_else(|m| {
         eprintln!("{m}");
         exit(1)
@@ -761,7 +766,6 @@ fn main() {
     wz.run(&mut Ui {
         term: &mut term,
         logo: &logo,
-        logo_w,
     });
     leave(&mut term);
     drop(term);

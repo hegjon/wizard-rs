@@ -13,7 +13,7 @@
 //! picked on the greeter.
 
 use crate::form::{self, UserErr};
-use crate::i18n::{self, Form, Iso, Locale};
+use crate::i18n::{self, read_json, Form, Iso, Locale};
 use crate::ui::{self, Choose, Confirm, Filter, Greeter, Input, Ui, R};
 use crate::{emit, leave, open_term, Term, Wizard};
 use ratatui::style::Color;
@@ -118,10 +118,7 @@ fn region(share: &str, tz: &str) -> String {
 }
 
 fn preset_file(path: &str) -> HashMap<String, String> {
-    let Ok(b) = std::fs::read(path) else {
-        return HashMap::new();
-    };
-    let Ok(serde_json::Value::Object(o)) = serde_json::from_slice(&b) else {
+    let Some(serde_json::Value::Object(o)) = read_json(path) else {
         return HashMap::new();
     };
     o.into_iter()
@@ -135,9 +132,8 @@ fn preset_file(path: &str) -> HashMap<String, String> {
 
 /// language-defaults.json: `{"bg":{"keyboard":"Bulgarian","timezone":"Europe/Sofia"},…}`
 fn language_default(path: &str, lang: &str, field: &str) -> Option<String> {
-    let b = std::fs::read(path).ok()?;
-    let v: serde_json::Value = serde_json::from_slice(&b).ok()?;
-    v.get(lang)?
+    read_json(path)?
+        .get(lang)?
         .get(field)?
         .as_str()
         .filter(|s| !s.is_empty())
@@ -155,6 +151,20 @@ fn is_console_tty() -> bool {
         .to_string_lossy()
         .into_owned();
     name.starts_with("/dev/tty")
+}
+
+/// i18n_load + set_form_language: the ISO's catalog and the setup form's, which stays English
+/// where the installer is not translated.
+fn catalogs(i18n: &str, omarchy: &str, lang: &str) -> (Iso, Form) {
+    let fl = if Iso::translated(i18n, lang) {
+        lang
+    } else {
+        "en"
+    };
+    (
+        Iso::load(i18n, lang),
+        Form::load(&format!("{omarchy}/default/i18n"), fl),
+    )
 }
 
 /// The prompts' answers plus where to install and where a kmscon restart picks up.
@@ -252,15 +262,8 @@ impl Setup {
         }
     }
 
-    /// i18n_load + set_form_language
     fn load_language(&mut self) {
-        self.iso = Iso::load(&self.f["i18n"], &self.a.language);
-        let fl = if self.translated() {
-            self.a.language.clone()
-        } else {
-            "en".into()
-        };
-        self.form = Form::load(&format!("{}/default/i18n", self.omarchy), &fl);
+        (self.iso, self.form) = catalogs(&self.f["i18n"], &self.omarchy, &self.a.language);
     }
 
     fn keyboard_default(&self) -> String {
@@ -292,9 +295,9 @@ impl Setup {
     }
 
     /// language_form: Esc asks again; Ctrl+C offers deferring to another owner.
-    fn language_form(&mut self, ui: &mut Ui) -> Step {
+    fn language_form(&mut self, ui: &mut Ui) {
         let Some(locales) = &self.locales else {
-            return Step::Next;
+            return;
         };
         let rows = i18n::language_rows(locales, &self.iso.dir, &self.a.language);
         let labels: Vec<String> = rows.iter().map(|r| r.0.clone()).collect();
@@ -313,11 +316,11 @@ impl Setup {
                 R::Ok(i) => {
                     self.a.language = rows[i].1.clone();
                     self.load_language();
-                    return Step::Next;
+                    return;
                 }
                 R::Sig if self.owner(ui) => {
                     self.a.defer_provisioning = true;
-                    return Step::Next;
+                    return;
                 }
                 _ => {}
             }
@@ -521,7 +524,7 @@ impl Setup {
 
     /// Answers so far for a kmscon restart, when the console must change keymap or font.
     fn needs_kmscon_switch(&self) -> bool {
-        env("OMARCHY_KMSCON") == "1"
+        i18n::kmscon_on()
             && (keymap_xkb(&self.a.keyboard) != env("OMARCHY_KMSCON_XKB")
                 || kmscon_face(&self.a.language) != env("OMARCHY_KMSCON_FACE"))
     }
@@ -566,7 +569,7 @@ pub fn main() -> ! {
     let presets = preset_file(&env_or("PRESET_FILE", &format!("{share}/preset.json")));
     let resume = env("resume_stage");
 
-    let (logo, logo_w) = crate::load_logo(&f["logo"]);
+    let logo = crate::load_logo(&f["logo"]);
 
     // The timezone list and the geo guess run while the visitor reads the greeter.
     let geo = std::thread::spawn(|| {
@@ -582,7 +585,7 @@ pub fn main() -> ! {
         let g = if std::env::var("OMARCHY_NO_GEO").is_ok() {
             None
         } else {
-            form::guess_timezone(None, None)
+            form::guess_timezone()
         };
         (z, g)
     });
@@ -594,9 +597,27 @@ pub fn main() -> ! {
     .into_iter()
     .find(|p| std::path::Path::new(p).is_file())
     .unwrap_or_default();
+    let mut a = Answers::default();
+    let e = &mut a.a;
+    e.language = presets.get("language").map_or("en", String::as_str).into();
+    if resume == "user" {
+        for (k, v) in [
+            ("language", &mut e.language),
+            ("keyboard", &mut e.keyboard),
+            ("keyboard_label", &mut e.keyboard_label),
+            ("keyboard_input_method", &mut e.keyboard_input_method),
+            ("keyboard_xkb_layout", &mut e.keyboard_xkb_layout),
+        ] {
+            if let Ok(e) = std::env::var(k) {
+                *v = e;
+            }
+        }
+        e.defer_provisioning = env("defer_provisioning") == "true";
+    }
+    let (iso, form) = catalogs(&f["i18n"], &omarchy, &a.language);
     let mut s = Setup {
-        iso: Iso::load(&f["i18n"], "en"),
-        form: Form::load(&format!("{omarchy}/default/i18n"), "en"),
+        iso,
+        form,
         locales: i18n::read_locales(&env_or(
             "LANGUAGES_JSON",
             &format!("{omarchy}/default/i18n/locales.json"),
@@ -607,27 +628,10 @@ pub fn main() -> ! {
         share: share.clone(),
         omarchy,
         f,
-        a: Answers::default(),
+        a,
         geo: Some(geo),
         zones: None,
     };
-    s.a.language = s.preset("language").unwrap_or("en").to_string();
-    if resume == "user" {
-        let a = &mut s.a.a;
-        for (k, v) in [
-            ("language", &mut a.language),
-            ("keyboard", &mut a.keyboard),
-            ("keyboard_label", &mut a.keyboard_label),
-            ("keyboard_input_method", &mut a.keyboard_input_method),
-            ("keyboard_xkb_layout", &mut a.keyboard_xkb_layout),
-        ] {
-            if let Ok(e) = std::env::var(k) {
-                *v = e;
-            }
-        }
-        s.a.defer_provisioning = env("defer_provisioning") == "true";
-    }
-    s.load_language();
     if let Some(label) = s.preset("keyboard").map(str::to_string) {
         if let Some(l) = s.layouts.iter().find(|l| l.label == label).cloned() {
             s.a.set_layout(&l);
@@ -641,7 +645,6 @@ pub fn main() -> ! {
     let mut ui = Ui {
         term: &mut term,
         logo: &logo,
-        logo_w,
     };
 
     let oem = env("OMARCHY_OEM") == "1";
@@ -667,7 +670,6 @@ pub fn main() -> ! {
                     ),
                 );
                 let mut g = Greeter {
-                    logo_path: s.f["logo"].clone(),
                     tagline: s.iso.t("greeter.tagline", &[]),
                     hint: s.iso.t("greeter.hint", &[]),
                     try_: std::path::Path::new(&try_layer)
@@ -682,7 +684,7 @@ pub fn main() -> ! {
                 match ui.greeter(&mut g, &ready) {
                     R::Ok(false) => Stage::Language,
                     R::Ok(true) => quit(ui.term, TRY, ""),
-                    _ => abort(ui.term, &s.iso, ui.logo_w),
+                    _ => abort(ui.term, &s.iso, ui.logo.width),
                 }
             }
             Stage::Language => {
@@ -698,7 +700,7 @@ pub fn main() -> ! {
             Stage::Keyboard => match s.keyboard_form(&mut ui) {
                 Step::Back if ask_language => Stage::Language,
                 Step::Next => Stage::Console,
-                _ => abort(ui.term, &s.iso, ui.logo_w),
+                _ => abort(ui.term, &s.iso, ui.logo.width),
             },
             Stage::Console => {
                 if !s.a.defer_provisioning && is_console_tty() {
@@ -725,12 +727,12 @@ pub fn main() -> ! {
                     s.keyboard_form(&mut ui);
                     Stage::User
                 }
-                _ => abort(ui.term, &s.iso, ui.logo_w),
+                _ => abort(ui.term, &s.iso, ui.logo.width),
             },
             Stage::Summary => match s.summary(&mut ui) {
                 Some(true) => break,
                 Some(false) => Stage::Change,
-                None => abort(ui.term, &s.iso, ui.logo_w),
+                None => abort(ui.term, &s.iso, ui.logo.width),
             },
             // "change" on the summary: language, then keyboard, then the user form again
             Stage::Change => {
@@ -788,7 +790,7 @@ pub fn main() -> ! {
             exit(0)
         }
         // disk_form, install_mode_form and confirm_install all abort on Ctrl+C
-        Err(1 | 130) => abort(ui.term, &s.iso, ui.logo_w),
+        Err(1 | 130) => abort(ui.term, &s.iso, ui.logo.width),
         Err(code) => quit(ui.term, code, ""),
     }
 }

@@ -88,10 +88,11 @@ pub fn column(area: Rect, logo_w: usize) -> Rect {
 
 /// draw_screen: the logo from row 1, a blank line, the step's text; returns
 /// the area left for the prompt.
-fn frame(fr: &mut Frame, logo: &[String], logo_w: usize, intro: &[(String, Color)]) -> Rect {
-    let col = column(fr.area(), logo_w);
+fn frame(fr: &mut Frame, logo: &Logo, intro: &[(String, Color)]) -> Rect {
+    let col = column(fr.area(), logo.width);
     let fw = col.width.max(10) as usize;
     let mut lines: Vec<Line> = logo
+        .lines
         .iter()
         .map(|l| Line::styled(l.clone(), Style::new().fg(Color::Green)))
         .collect();
@@ -248,22 +249,28 @@ pub fn last_frame_with(logo_w: usize, after: &[String]) -> String {
     s
 }
 
+/// The logo's file (for the greeter's animation), its lines and the widest one's width.
+pub struct Logo {
+    pub path: String,
+    pub lines: Vec<String>,
+    pub width: usize,
+}
+
 pub struct Ui<'a> {
     pub term: &'a mut Term,
-    pub logo: &'a [String],
-    pub logo_w: usize,
+    pub logo: &'a Logo,
 }
 
 impl Ui<'_> {
     /// Draw the step and run one prompt until it answers.
     pub fn run<P: Prompt>(&mut self, intro: &[(String, Color)], p: &mut P) -> R<P::Out> {
         loop {
-            let (logo, lw) = (self.logo, self.logo_w);
+            let logo = self.logo;
             let mut cut = 0;
             if self
                 .term
                 .draw(|fr| {
-                    let a = frame(fr, logo, lw, intro);
+                    let a = frame(fr, logo, intro);
                     cut = a.y;
                     p.render(fr, a)
                 })
@@ -302,9 +309,9 @@ impl Ui<'_> {
         let mut marked = false;
         let mut anim: Option<std::process::Child> = None;
         let r = loop {
-            let (logo, lw) = (self.logo, self.logo_w);
+            let logo = self.logo;
             let mut below = 0;
-            match self.term.draw(|fr| below = g.render(fr, logo, lw)) {
+            match self.term.draw(|fr| below = g.render(fr, logo)) {
                 Ok(f) => keep(f.buffer, f.area.y),
                 Err(_) => break R::Sig,
             }
@@ -318,7 +325,7 @@ impl Ui<'_> {
             }
             if anim.is_none() {
                 let cols = self.term.size().map_or(0, |a| a.width);
-                anim = colorshift(self.term, &g.logo_path, below, cols);
+                anim = colorshift(self.term, &logo.path, below, cols);
             }
             match event::read() {
                 Ok(Event::Key(k)) if k.kind == KeyEventKind::Press => {
@@ -348,7 +355,7 @@ fn colorshift(term: &mut Term, logo: &str, below: u16, cols: u16) -> Option<std:
     use std::io::Write;
     use std::process::{Command, Stdio};
     // kmscon draws 256-colour codes as xterm's own colours: there the stops are 24-bit.
-    let kms = std::env::var("OMARCHY_KMSCON").is_ok_and(|v| v == "1");
+    let kms = crate::i18n::kmscon_on();
     let (green, bright, cyan) = if kms {
         ("9ece6a", "9ece6a", "7dcfff")
     } else {
@@ -443,8 +450,6 @@ fn stop(term: &mut Term, anim: &mut Option<std::process::Child>) {
 // ---------------------------------------------------------------- greeter
 
 pub struct Greeter {
-    /// The logo's file, for the animation.
-    pub logo_path: String,
     pub tagline: String,
     pub hint: String,
     pub try_: Option<String>,
@@ -453,14 +458,15 @@ pub struct Greeter {
 
 impl Greeter {
     /// Draws the screen and returns the row under the logo.
-    fn render(&self, fr: &mut Frame, logo: &[String], logo_w: usize) -> u16 {
+    fn render(&self, fr: &mut Frame, logo: &Logo) -> u16 {
         let a = fr.area();
-        let lh = logo.len() as u16;
+        let lh = logo.lines.len() as u16;
         // content_h = logo_h + 4 + last, centred on the screen
         let ch = lh + 4 + self.try_.is_some() as u16;
         let top = a.y + a.height.saturating_sub(ch) / 2;
-        let col = column(a, logo_w);
+        let col = column(a, logo.width);
         let lines: Vec<Line> = logo
+            .lines
             .iter()
             .map(|l| Line::styled(l.clone(), Style::new().fg(Color::Green)))
             .collect();
@@ -474,16 +480,9 @@ impl Greeter {
             .intersection(a),
         );
         let mut row = |y: u16, s: &str, c: Color| {
-            // greeter_choices: pad = (cols - width) / 2, rounding down where
-            // ratatui's centring rounds up
-            let pad = a.width.saturating_sub(width(s) as u16) / 2;
-            let r = Rect {
-                x: a.x + pad,
-                y,
-                width: a.width - pad,
-                height: 1,
-            }
-            .intersection(a);
+            // greeter_choices: pad = (cols - width) / 2, rounding down as `column`
+            // does, where ratatui's centring rounds up
+            let r = column(Rect { y, height: 1, ..a }, width(s)).intersection(a);
             fr.render_widget(
                 Paragraph::new(Line::styled(s.to_string(), Style::new().fg(c))),
                 r,
@@ -810,26 +809,15 @@ impl Prompt for Filter {
                 self.refilter();
             }
             _ => {
-                let n = self.hits.len();
-                if !step(&mut self.cur, n, k, false, true) {
-                    if ctrl(k, 'k') {
-                        step(
-                            &mut self.cur,
-                            n,
-                            &KeyEvent::new(KeyCode::Up, KeyModifiers::NONE),
-                            false,
-                            true,
-                        );
-                    } else if ctrl(k, 'j') {
-                        step(
-                            &mut self.cur,
-                            n,
-                            &KeyEvent::new(KeyCode::Down, KeyModifiers::NONE),
-                            false,
-                            true,
-                        );
-                    }
-                }
+                // gum filter's Ctrl+K and Ctrl+J are Up and Down
+                let k = if ctrl(k, 'k') {
+                    KeyCode::Up.into()
+                } else if ctrl(k, 'j') {
+                    KeyCode::Down.into()
+                } else {
+                    *k
+                };
+                step(&mut self.cur, self.hits.len(), &k, false, true);
             }
         }
         None
