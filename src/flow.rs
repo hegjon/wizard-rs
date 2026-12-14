@@ -16,7 +16,6 @@ use crate::disk;
 use crate::emit;
 use crate::form::{self, UserErr};
 use crate::i18n::{self, read_json, Catalog, Locale};
-use crate::term;
 use crate::ui::{self, Choose, Confirm, Filter, Greeter, Input, Stop, Ui};
 use ratatui::style::Color;
 use std::collections::HashMap;
@@ -142,17 +141,14 @@ fn language_default(path: &str, lang: &str, field: &str) -> Option<String> {
         .map(str::to_string)
 }
 
+/// `[[ $(tty) == /dev/tty* ]]`: standard input is a virtual console, not kmscon's pty or a
+/// terminal emulator's. (The descriptor `term` opens is always named /dev/tty, so ask stdin.)
 fn is_console_tty() -> bool {
-    let fd = term::TTY_FD.load(std::sync::atomic::Ordering::Relaxed);
-    let fd = if fd >= 0 { fd } else { 0 };
-    let p = unsafe { libc::ttyname(fd) };
-    if p.is_null() {
-        return false;
-    }
-    let name = unsafe { std::ffi::CStr::from_ptr(p) }
-        .to_string_lossy()
-        .into_owned();
-    name.starts_with("/dev/tty")
+    std::fs::read_link("/proc/self/fd/0").is_ok_and(|p| {
+        p.to_string_lossy()
+            .strip_prefix("/dev/tty")
+            .is_some_and(|n| !n.is_empty())
+    })
 }
 
 /// i18n_load + set_form_language: the ISO's catalog and the setup form's, which stays English
