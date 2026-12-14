@@ -173,16 +173,43 @@ A 16/16, B 11/13, C 6/17, D 2/2, E 5/6, G 6/9, H 9/11, I 6/7 shots identical. Ev
 cursor's blink phase (one cell), the greeter's animation frame, the password hash's salt in the dry-run
 printout, or the one button-margin cell above (G and H's abort shot).
 
-Against gum 2.0.2 on the same walks, three differences, all older than these commits:
+Against gum 2.0.2 on the same walks there were four differences, all older than these commits. They are
+fixed in the next section.
+
+## Bug fixes and gum differences, 2026-12-14
+
+One commit each, gated by tests/matrix.sh (34/41 cells identical to 887aeef; the other 7 are the
+intended Ctrl+C changes below) and checked against gum 2.0.2 in tmux with the ISO's
+`GUM_*_SHOW_HELP=false`.
+
+Bugs:
+- Esc on the language list after the keyboard step went straight to the keyboard list. It now goes
+  through the console step, as keyboard_form does.
+- is_console_tty asked /dev/tty, which is always the console. It now reads stdin's link, as bash's `tty`
+  does.
+- The greeter ready marker now holds the boot-to-logo seconds (/proc/uptime) and is written once, only
+  if absent.
+- A preset timezone no longer starts the geo lookup or reads the zone list.
+- When ttfx cannot be spawned, onlcr is turned off again and the animation is not retried each frame.
+- No disk aborts with the retry hint, as bash's abort() does.
+
+gum differences:
 - Ctrl+C: bubbletea erases the last line of the prompt's view on its way out, and the abort message
-  starts on that line. gum input loses its input line, gum filter its last list row, gum confirm its
-  buttons; gum choose's view ends in an empty line, so nothing shows. The wizard keeps the whole prompt
-  and starts the message one row lower (same as gum on the lists, one row off on the others).
-- Ctrl+C on the review: bash takes any non-zero `gum confirm` as "change" and goes to the language list;
-  the wizard aborts.
-- Ctrl+C on the greeter: the bash greeter dies of the SIGINT (the configurator exits 130, the greeter
-  stays on screen); the wizard aborts on a cleared screen.
-gum filter's keys, probed in tmux: Left/Right/Delete/Home/End/Ctrl+A/Ctrl+E edit the query line (Home and
-End do not move the list), Ctrl+U deletes to the line's start, Ctrl+W a word, Ctrl+K deletes to the
-line's end and moves up. The wizard's filter ignores Left/Right/Delete, moves the list on Home/End,
-clears the query on Ctrl+U/W and only moves up on Ctrl+K.
+  starts on that line. gum input loses its input line, gum filter its last list row and gum confirm its
+  buttons. gum choose's view ends in an empty line, so nothing visible goes. The wizard now does the
+  same (`Prompt::BLANK_TAIL`).
+- Ctrl+C on the review: bash takes any non-zero `gum confirm` as "change" and goes to the language list.
+  The wizard now does too (it used to abort).
+- Ctrl+C on the greeter: the bash greeter dies of the SIGINT, so the configurator exits 130 with the
+  greeter still on screen. The wizard now does the same (it used to abort on a cleared screen). The
+  animation gets SIGTERM, not SIGKILL, so it cannot stop in the middle of an escape sequence.
+- Filter keys: gum filter's query is a bubbles textinput, as gum input's line is. Both now share one
+  editor (`TextLine`):
+  - Left/Right, Home/End, Ctrl+A/E/B/F and Alt+B/F (or Ctrl/Alt+Left/Right) move in the line.
+  - Delete, Ctrl+D/H, Ctrl+U (to the start), Ctrl+K (to the end), Ctrl+W/Alt+Backspace (a word back) and
+    Alt+D/Alt+Delete (a word on) delete.
+  - In a password, a word is the whole line.
+  - Home and End no longer move the list.
+  - Up/Down, Ctrl+K/P and Ctrl+J/N move the list round without matching again. So after Ctrl+K the list
+    still shows the old query's matches until the next key, as gum's does.
+  - A new query keeps the current row (clamped) instead of going back to the first.
