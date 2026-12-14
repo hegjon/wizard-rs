@@ -291,11 +291,7 @@ impl Ui {
                 break Err(Sig);
             }
             if !marked {
-                // The ready marker tells the boot splash it can let go.
-                if let Some(d) = std::path::Path::new(ready).parent() {
-                    let _ = std::fs::create_dir_all(d);
-                }
-                let _ = std::fs::write(ready, "");
+                mark_ready(ready);
                 marked = true;
             }
             if anim.is_none() {
@@ -423,6 +419,29 @@ fn stop(term: &mut Term, anim: &mut Option<std::process::Child>) {
 }
 
 // ---------------------------------------------------------------- greeter
+
+/// The first frame is on screen: the ready marker records the seconds from boot to the logo
+/// and releases the background medium hashing. The first greeter writes it; a later one (after
+/// "try") leaves it.
+fn mark_ready(ready: &str) {
+    let path = std::path::Path::new(ready);
+    if path.exists() {
+        return;
+    }
+    if let Some(d) = path.parent() {
+        let _ = std::fs::create_dir_all(d);
+    }
+    let up = std::fs::read_to_string("/proc/uptime").unwrap_or_default();
+    let up = up.split(' ').next().unwrap_or("").trim();
+    let _ = std::fs::write(
+        path,
+        if up.is_empty() {
+            String::new()
+        } else {
+            format!("{up}\n")
+        },
+    );
+}
 
 pub struct Greeter {
     pub tagline: String,
