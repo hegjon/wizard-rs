@@ -732,7 +732,7 @@ pub struct Filter {
     pub placeholder: String,
     pub items: Vec<String>,
     pub rows: usize,
-    query: String,
+    query: TextLine,
     hits: Vec<usize>,
     cur: usize,
     off: usize,
@@ -746,17 +746,20 @@ impl Filter {
             placeholder,
             items,
             rows,
-            query: String::new(),
+            query: TextLine::default(),
             hits,
             cur: 0,
             off: 0,
         }
     }
 
+    /// gum filter matches again but keeps the cursor's row (clamped) and the list's scroll.
     fn refilter(&mut self) {
-        self.hits = filter_order(&self.items, &self.query);
-        self.cur = 0;
-        self.off = 0;
+        self.hits = filter_order(&self.items, &self.query.text());
+        self.cur = self.cur.min(self.hits.len().saturating_sub(1));
+        self.off = self
+            .off
+            .min(self.hits.len().saturating_sub(self.rows.max(1)));
     }
 }
 
@@ -790,14 +793,13 @@ impl Prompt for Filter {
         let fw = a.width.max(10) as usize;
         let mut lines = header_lines(&self.header, fw);
         let mut input = vec![Span::styled("> ", Style::new().fg(FAINT))];
-        if self.query.is_empty() {
+        if self.query.value.is_empty() {
             let mut ph = self.placeholder.chars();
             let first = ph.next().map(String::from).unwrap_or_else(|| " ".into());
             input.push(cursor_cell(&first, Style::new().fg(FAINT)));
             input.push(Span::styled(ph.collect::<String>(), Style::new().fg(FAINT)));
         } else {
-            input.push(Span::raw(self.query.clone()));
-            input.push(cursor_cell(" ", Style::new()));
+            input.extend(self.query.spans(&self.query.value, Color::Gray));
         }
         lines.push(Line::from(input));
         // gum filter --height N shows N-1 matches under the header.
@@ -822,35 +824,159 @@ impl Prompt for Filter {
     }
 
     fn key(&mut self, k: &KeyEvent) -> Option<Result<usize, Stop>> {
-        if let Some(c) = typed(k) {
-            self.query.push(c);
-            self.refilter();
-            return None;
-        }
         match k.code {
             KeyCode::Enter => return self.hits.get(self.cur).map(|&i| Ok(i)),
             KeyCode::Esc => return Some(Err(Back)),
-            KeyCode::Backspace => {
-                self.query.pop();
-                self.refilter();
-            }
-            _ if ctrl(k, 'u') || ctrl(k, 'w') => {
-                self.query.clear();
-                self.refilter();
-            }
-            _ => {
-                // gum filter's Ctrl+K and Ctrl+J are Up and Down
-                let k = if ctrl(k, 'k') {
-                    KeyCode::Up.into()
-                } else if ctrl(k, 'j') {
-                    KeyCode::Down.into()
-                } else {
-                    *k
-                };
-                step(&mut self.cur, self.hits.len(), &k, false, true);
-            }
+            _ => {}
+        }
+        // Every key goes to the query line first (Home and End move its cursor, not the list).
+        // Up and Down (with Ctrl+K and Ctrl+P, Ctrl+J and Ctrl+N) then move the list, round,
+        // and do not match again: after Ctrl+K, which also deleted to the line's end, the list
+        // is the old query's until the next key. Any other key matches again.
+        self.query.key(k, false);
+        let up = k.code == KeyCode::Up || ctrl(k, 'k') || ctrl(k, 'p');
+        let down = k.code == KeyCode::Down || ctrl(k, 'j') || ctrl(k, 'n');
+        if up || down {
+            let k = if up { KeyCode::Up } else { KeyCode::Down };
+            step(&mut self.cur, self.hits.len(), &k.into(), false, true);
+        } else {
+            self.refilter();
         }
         None
+    }
+}
+
+// ---------------------------------------------------------------- text line
+
+/// bubbles' textinput, the query line of gum filter and the line of gum input: the keys that
+/// move its cursor and edit it.
+#[derive(Default)]
+struct TextLine {
+    value: Vec<char>,
+    pos: usize,
+}
+
+impl TextLine {
+    fn text(&self) -> String {
+        self.value.iter().collect()
+    }
+
+    /// Types or edits; false for a key the line leaves alone. `secret` is echo mode
+    /// password, where Ctrl+W deletes all before the cursor.
+    fn key(&mut self, k: &KeyEvent, secret: bool) -> bool {
+        if let Some(c) = typed(k) {
+            self.value.insert(self.pos, c);
+            self.pos += 1;
+            return true;
+        }
+        let alt = k.modifiers.contains(KeyModifiers::ALT);
+        let word = alt || k.modifiers.contains(KeyModifiers::CONTROL);
+        match k.code {
+            KeyCode::Left if word => self.word_left(secret),
+            KeyCode::Right if word => self.word_right(secret),
+            KeyCode::Char('b') if alt => self.word_left(secret),
+            KeyCode::Char('f') if alt => self.word_right(secret),
+            KeyCode::Delete if alt => self.delete_word_right(secret),
+            KeyCode::Char('d') if alt => self.delete_word_right(secret),
+            KeyCode::Backspace if alt => self.delete_word(secret),
+            KeyCode::Backspace => self.backspace(),
+            _ if ctrl(k, 'h') => self.backspace(),
+            KeyCode::Delete => self.delete(),
+            _ if ctrl(k, 'd') => self.delete(),
+            KeyCode::Left => self.pos = self.pos.saturating_sub(1),
+            _ if ctrl(k, 'b') => self.pos = self.pos.saturating_sub(1),
+            KeyCode::Right => self.pos = (self.pos + 1).min(self.value.len()),
+            _ if ctrl(k, 'f') => self.pos = (self.pos + 1).min(self.value.len()),
+            KeyCode::Home => self.pos = 0,
+            _ if ctrl(k, 'a') => self.pos = 0,
+            KeyCode::End => self.pos = self.value.len(),
+            _ if ctrl(k, 'e') => self.pos = self.value.len(),
+            _ if ctrl(k, 'u') => {
+                self.value.drain(..self.pos);
+                self.pos = 0;
+            }
+            _ if ctrl(k, 'k') => self.value.truncate(self.pos),
+            _ if ctrl(k, 'w') => self.delete_word(secret),
+            _ => return false,
+        }
+        true
+    }
+
+    fn backspace(&mut self) {
+        if self.pos > 0 {
+            self.pos -= 1;
+            self.value.remove(self.pos);
+        }
+    }
+
+    fn delete(&mut self) {
+        if self.pos < self.value.len() {
+            self.value.remove(self.pos);
+        }
+    }
+
+    /// Where the word left of the cursor starts, past the spaces before the cursor. A password
+    /// has no words: its start.
+    fn word_start(&self, secret: bool) -> usize {
+        let mut i = self.pos;
+        if secret {
+            return 0;
+        }
+        while i > 0 && self.value[i - 1].is_whitespace() {
+            i -= 1;
+        }
+        while i > 0 && !self.value[i - 1].is_whitespace() {
+            i -= 1;
+        }
+        i
+    }
+
+    /// Where the word right of the cursor ends, past the spaces after the cursor.
+    fn word_end(&self, secret: bool) -> usize {
+        let mut i = self.pos;
+        if secret {
+            return self.value.len();
+        }
+        while i < self.value.len() && self.value[i].is_whitespace() {
+            i += 1;
+        }
+        while i < self.value.len() && !self.value[i].is_whitespace() {
+            i += 1;
+        }
+        i
+    }
+
+    fn word_left(&mut self, secret: bool) {
+        self.pos = self.word_start(secret);
+    }
+
+    fn word_right(&mut self, secret: bool) {
+        self.pos = self.word_end(secret);
+    }
+
+    fn delete_word(&mut self, secret: bool) {
+        let i = self.word_start(secret);
+        self.value.drain(i..self.pos);
+        self.pos = i;
+    }
+
+    fn delete_word_right(&mut self, secret: bool) {
+        let i = self.word_end(secret);
+        self.value.drain(self.pos..i);
+    }
+
+    /// The text with the block cursor in `fg` at its place.
+    fn spans(&self, shown: &[char], fg: Color) -> Vec<Span<'static>> {
+        let mut spans = vec![Span::raw(shown[..self.pos].iter().collect::<String>())];
+        let at = shown
+            .get(self.pos)
+            .map(|c| c.to_string())
+            .unwrap_or_else(|| " ".into());
+        spans.push(cursor_in(&at, fg, Style::new()));
+        if self.pos + 1 < shown.len() {
+            spans.push(Span::raw(shown[self.pos + 1..].iter().collect::<String>()));
+        }
+        spans
     }
 }
 
@@ -861,8 +987,7 @@ pub struct Input {
     pub placeholder: String,
     pub password: bool,
     pub notice: Option<String>,
-    value: Vec<char>,
-    pos: usize,
+    line: TextLine,
 }
 
 impl Input {
@@ -872,13 +997,12 @@ impl Input {
             placeholder,
             password,
             notice: None,
-            value: vec![],
-            pos: 0,
+            line: TextLine::default(),
         }
     }
 
     pub fn value(&self) -> String {
-        self.value.iter().collect()
+        self.line.text()
     }
 }
 
@@ -887,26 +1011,18 @@ impl Prompt for Input {
 
     fn render(&mut self, fr: &mut Frame, a: Rect) {
         let mut spans = vec![Span::styled(self.prompt.clone(), Style::new().fg(PROMPT))];
-        if self.value.is_empty() {
+        if self.line.value.is_empty() {
             let mut ph = self.placeholder.chars();
             let first = ph.next().map(String::from).unwrap_or_else(|| " ".into());
             spans.push(cursor_in(&first, ACCENT, Style::new().fg(FAINT)));
             spans.push(Span::styled(ph.collect::<String>(), Style::new().fg(FAINT)));
         } else {
             let shown: Vec<char> = if self.password {
-                vec!['*'; self.value.len()]
+                vec!['*'; self.line.value.len()]
             } else {
-                self.value.clone()
+                self.line.value.clone()
             };
-            spans.push(Span::raw(shown[..self.pos].iter().collect::<String>()));
-            let at = shown
-                .get(self.pos)
-                .map(|c| c.to_string())
-                .unwrap_or_else(|| " ".into());
-            spans.push(cursor_in(&at, ACCENT, Style::new()));
-            if self.pos + 1 < shown.len() {
-                spans.push(Span::raw(shown[self.pos + 1..].iter().collect::<String>()));
-            }
+            spans.extend(self.line.spans(&shown, ACCENT));
         }
         let mut lines = vec![Line::from(spans)];
         if let Some(n) = &self.notice {
@@ -919,34 +1035,14 @@ impl Prompt for Input {
     }
 
     fn key(&mut self, k: &KeyEvent) -> Option<Result<String, Stop>> {
-        if let Some(c) = typed(k) {
-            self.value.insert(self.pos, c);
-            self.pos += 1;
-            self.notice = None;
-            return None;
-        }
         match k.code {
             KeyCode::Enter => return Some(Ok(self.value())),
             KeyCode::Esc => return Some(Err(Back)),
-            KeyCode::Backspace if self.pos > 0 => {
-                self.pos -= 1;
-                self.value.remove(self.pos);
+            _ => {
+                if self.line.key(k, self.password) && typed(k).is_some() {
+                    self.notice = None;
+                }
             }
-            KeyCode::Delete if self.pos < self.value.len() => {
-                self.value.remove(self.pos);
-            }
-            KeyCode::Left => self.pos = self.pos.saturating_sub(1),
-            KeyCode::Right => self.pos = (self.pos + 1).min(self.value.len()),
-            KeyCode::Home => self.pos = 0,
-            KeyCode::End => self.pos = self.value.len(),
-            _ if ctrl(k, 'a') => self.pos = 0,
-            _ if ctrl(k, 'e') => self.pos = self.value.len(),
-            _ if ctrl(k, 'u') => {
-                self.value.drain(..self.pos);
-                self.pos = 0;
-            }
-            _ if ctrl(k, 'k') => self.value.truncate(self.pos),
-            _ => {}
         }
         None
     }
@@ -1181,6 +1277,69 @@ mod tests {
         assert_eq!(f.key(&press(KeyCode::Backspace)), None);
         f.key(&press(KeyCode::Char('g')));
         assert_eq!(f.key(&press(KeyCode::Enter)), Some(Ok(1)));
+    }
+
+    #[test]
+    fn text_line_edits_like_bubbles() {
+        let mut l = TextLine::default();
+        let ctl = |c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL);
+        for c in "foo bar  baz".chars() {
+            l.key(&press(KeyCode::Char(c)), false);
+        }
+        for _ in 0..3 {
+            l.key(&press(KeyCode::Left), false);
+        }
+        l.key(&ctl('w'), false); // the spaces before the cursor and the word before them
+        assert_eq!((l.text().as_str(), l.pos), ("foo baz", 4));
+        l.key(&KeyEvent::new(KeyCode::Char('d'), KeyModifiers::ALT), false);
+        assert_eq!((l.text().as_str(), l.pos), ("foo ", 4));
+        l.key(&press(KeyCode::Char('b')), false);
+        l.key(&press(KeyCode::Char('a')), false);
+        l.key(&press(KeyCode::Char('z')), false);
+        l.key(&KeyEvent::new(KeyCode::Left, KeyModifiers::CONTROL), false);
+        assert_eq!(l.pos, 4);
+        l.key(&ctl('k'), false);
+        assert_eq!(l.text(), "foo ");
+        l.key(&press(KeyCode::Home), false);
+        l.key(&press(KeyCode::Delete), false);
+        l.key(&ctl('e'), false);
+        l.key(&press(KeyCode::Char('x')), false);
+        assert_eq!(l.text(), "oo x");
+        l.key(&press(KeyCode::Left), false);
+        l.key(&ctl('u'), false);
+        assert_eq!((l.text().as_str(), l.pos), ("x", 0));
+        let mut p = TextLine::default();
+        for c in "a b".chars() {
+            p.key(&press(KeyCode::Char(c)), true);
+        }
+        p.key(&ctl('w'), true); // a password has no words
+        assert_eq!(p.text(), "");
+    }
+
+    #[test]
+    fn filter_keys_as_gum() {
+        // gum filter, probed in tmux on these items: Down Down a -> the third row stays current;
+        // a p Home Ctrl+K -> empty query, the list still "ap"'s (apple, alpha), on alpha.
+        let items: Vec<String> = ["alpha", "banana", "carrot", "date", "apple"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        let ctl = |c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL);
+        let mut f = Filter::new(String::new(), String::new(), items.clone(), 8);
+        f.key(&press(KeyCode::End)); // the query's end, not the list's
+        f.key(&press(KeyCode::Down));
+        f.key(&press(KeyCode::Down));
+        f.key(&press(KeyCode::Char('a')));
+        assert_eq!(f.cur, 2);
+        let mut f = Filter::new(String::new(), String::new(), items, 8);
+        f.key(&press(KeyCode::Char('a')));
+        f.key(&press(KeyCode::Char('p')));
+        f.key(&press(KeyCode::Home));
+        f.key(&ctl('k'));
+        assert_eq!(f.query.text(), "");
+        assert_eq!(f.key(&press(KeyCode::Enter)), Some(Ok(0)));
+        f.key(&press(KeyCode::Down));
+        assert_eq!(f.key(&press(KeyCode::Enter)), Some(Ok(4)));
     }
 
     #[test]
