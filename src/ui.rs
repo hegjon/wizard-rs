@@ -224,15 +224,13 @@ impl Ui {
         std::process::exit(code)
     }
 
-    /// The user gave up: the configurator's abort(), its message and the retry hint
-    /// at the steps' column under what the prompt left on screen; exit 1.
-    pub fn abort(&mut self, iso: &Catalog) -> ! {
+    /// The configurator's abort(): its message (abort.default unless given) and the retry
+    /// hint at the steps' column under what the prompt left on screen; exit 1.
+    pub fn abort(&mut self, iso: &Catalog, why: Option<&str>) -> ! {
         let cols = self.term.size().map_or(0, |s| s.width);
         let pad = " ".repeat(column(Rect::new(0, 0, cols, 1), self.logo.width).x as usize);
-        let (why, retry) = (
-            iso.t("abort.default", &[]),
-            iso.t("abort.retry", &["./.automated_script.sh"]),
-        );
+        let why = why.map_or_else(|| iso.t("abort.default", &[]), str::to_string);
+        let retry = iso.t("abort.retry", &["./.automated_script.sh"]);
         self.quit(1, &format!("{pad}{why}\n\n{pad}{retry}"))
     }
 

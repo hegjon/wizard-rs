@@ -728,7 +728,8 @@ impl Setup {
 
     /// The disk step: the prototype's screens, on the same terminal.
     fn disk_step(&mut self, ui: &mut Ui) -> Result<(), Stop> {
-        let disks = disk::disks(&self.f["lsblk"], &self.iso).unwrap_or_else(|m| ui.quit(1, &m));
+        let disks = disk::disks(&self.f["lsblk"], &self.iso)
+            .unwrap_or_else(|m| ui.abort(&self.iso, Some(&m)));
         let pick = disk::Select {
             t: &self.iso,
             disks: &disks,
@@ -765,7 +766,7 @@ pub fn main() -> ! {
             exit(0)
         }
         // every prompt's Ctrl+C, an Esc with nothing to go back to, a "No" to the only disk
-        Err(_) => ui.abort(&s.iso),
+        Err(_) => ui.abort(&s.iso, None),
     }
 }
 
