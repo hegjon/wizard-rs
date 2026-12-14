@@ -41,6 +41,9 @@ use Stop::{Back, Sig};
 
 pub trait Prompt {
     type Out;
+    /// The view ends in an empty line (gum choose's does), which is all bubbletea erases on
+    /// Ctrl+C.
+    const BLANK_TAIL: bool = false;
     fn render(&mut self, fr: &mut Frame, a: Rect);
     /// The answer, or why there is none, once a key settles it.
     fn key(&mut self, k: &KeyEvent) -> Option<Result<Self::Out, Stop>>;
@@ -262,8 +265,15 @@ impl Ui {
                 Ok(Event::Key(k)) if k.kind == KeyEventKind::Press => {
                     if ctrl(&k, 'c') {
                         // gum quits with tea.Interrupt, which skips the final (empty)
-                        // render: the prompt stays on screen as last drawn
-                        self.cut = end.max(top);
+                        // render, and bubbletea erases the view's last line on its way out:
+                        // the input line, the filter's last row, the confirm buttons, or
+                        // choose's empty last line. What follows starts there.
+                        let tail = if P::BLANK_TAIL {
+                            end
+                        } else {
+                            end.saturating_sub(1)
+                        };
+                        self.cut = tail.max(top);
                         return Err(Sig);
                     }
                     if let Some(r) = p.key(&k) {
@@ -632,6 +642,7 @@ impl Choose {
 
 impl Prompt for Choose {
     type Out = usize;
+    const BLANK_TAIL: bool = true;
 
     fn render(&mut self, fr: &mut Frame, a: Rect) {
         let fw = a.width.max(10) as usize;
