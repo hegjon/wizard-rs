@@ -284,6 +284,8 @@ impl Ui {
         self.cut = 0;
         let mut marked = false;
         let mut anim: Option<std::process::Child> = None;
+        // Started once per layout: without ttfx, not tried again on every key.
+        let mut animate = true;
         let r = loop {
             let logo = &self.logo;
             let mut below = 0;
@@ -294,7 +296,8 @@ impl Ui {
                 mark_ready(ready);
                 marked = true;
             }
-            if anim.is_none() {
+            if animate {
+                animate = false;
                 let cols = self.term.size().map_or(0, |a| a.width);
                 anim = colorshift(&mut self.term, &logo.path, below, cols);
             }
@@ -308,7 +311,10 @@ impl Ui {
                     }
                 }
                 // Laid out again for the new size, with the animation started over on it.
-                Ok(Event::Resize(..)) => stop(&mut self.term, &mut anim),
+                Ok(Event::Resize(..)) => {
+                    stop(&mut self.term, &mut anim);
+                    animate = true;
+                }
                 Ok(_) => {}
                 Err(_) => break Err(Sig),
             }
@@ -340,41 +346,48 @@ fn colorshift(term: &mut Term, logo: &str, below: u16, cols: u16) -> Option<std:
     // output turns into a carriage return too; raw mode has that off. Ratatui
     // only moves the cursor absolutely, so it doesn't mind.
     onlcr(&tty, true);
-    let b = term.backend_mut();
-    write!(b, "\x1b[{};1H\x1b7", below + 1).ok()?;
-    b.flush().ok()?;
-    let mut c = Command::new("ttfx");
-    c.arg("-i").arg(logo);
-    // ttfx centres two columns right of plain centring.
-    c.args([
-        "--canvas-width",
-        &(if cols > 2 { cols - 2 } else { cols }).to_string(),
-    ]);
-    c.args(["--anchor-text", "c", "--frame-rate", "60", "--reuse-canvas"]);
-    if !kms {
-        c.arg("--xterm-colors");
+    let child = (|| {
+        let b = term.backend_mut();
+        write!(b, "\x1b[{};1H\x1b7", below + 1).ok()?;
+        b.flush().ok()?;
+        let mut c = Command::new("ttfx");
+        c.arg("-i").arg(logo);
+        // ttfx centres two columns right of plain centring.
+        c.args([
+            "--canvas-width",
+            &(if cols > 2 { cols - 2 } else { cols }).to_string(),
+        ]);
+        c.args(["--anchor-text", "c", "--frame-rate", "60", "--reuse-canvas"]);
+        if !kms {
+            c.arg("--xterm-colors");
+        }
+        c.args([
+            "colorshift",
+            "--gradient-stops",
+            green,
+            bright,
+            cyan,
+            bright,
+        ]);
+        c.args([
+            "--gradient-frames",
+            "3",
+            "--cycles",
+            "1000",
+            "--final-gradient-stops",
+            green,
+        ]);
+        c.stdin(Stdio::null())
+            .stdout(tty.try_clone().ok()?)
+            .stderr(Stdio::null())
+            .spawn()
+            .ok()
+    })();
+    // No ttfx: the tty goes back to raw output, and the logo stays plain.
+    if child.is_none() {
+        onlcr(&tty, false);
     }
-    c.args([
-        "colorshift",
-        "--gradient-stops",
-        green,
-        bright,
-        cyan,
-        bright,
-    ]);
-    c.args([
-        "--gradient-frames",
-        "3",
-        "--cycles",
-        "1000",
-        "--final-gradient-stops",
-        green,
-    ]);
-    c.stdin(Stdio::null())
-        .stdout(tty)
-        .stderr(Stdio::null())
-        .spawn()
-        .ok()
+    child
 }
 
 /// Output processing with newline to CR-LF on the tty, or off again.
