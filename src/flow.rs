@@ -250,7 +250,6 @@ enum Stage {
     Console,
     User,
     Summary,
-    Change,
 }
 
 impl Setup {
@@ -633,8 +632,17 @@ impl Setup {
         ui.run(&self.intro(), &mut c)
     }
 
+    /// keyboard_form, which ends in the console step; a preset keyboard is only loaded.
+    fn keyboard_stage(&self) -> Stage {
+        if self.a.defer_provisioning || self.preset("keyboard").is_some() {
+            Stage::Console
+        } else {
+            Stage::Keyboard
+        }
+    }
+
     /// The screens before the disk step, until the answers are complete. Err is the visitor
-    /// giving up: Ctrl+C, or Esc with no screen to go back to.
+    /// giving up: Ctrl+C on the greeter or the user form, or Esc with no screen to go back to.
     fn prompts(&mut self, ui: &mut Ui) -> Result<(), Stop> {
         let oem = env("OMARCHY_OEM") == "1";
         let ask_language = !oem && self.preset("language").is_none() && self.locales.is_some();
@@ -660,50 +668,31 @@ impl Setup {
                     if ask_language {
                         self.language_form(ui);
                     }
-                    if self.a.defer_provisioning || self.preset("keyboard").is_some() {
-                        Stage::Console
-                    } else {
-                        Stage::Keyboard
-                    }
+                    self.keyboard_stage()
                 }
+                // Esc goes back to the language picker; without one, the keyboard is asked again
                 Stage::Keyboard => match self.keyboard_form(ui) {
-                    Err(Stop::Back) if ask_language => Stage::Language,
-                    r => {
-                        r?;
-                        Stage::Console
-                    }
+                    Ok(()) => Stage::Console,
+                    Err(_) => Stage::Language,
                 },
                 Stage::Console => {
                     self.console(ui);
                     Stage::User
                 }
                 Stage::User if self.a.defer_provisioning => return Ok(()),
-                // Back edits the keyboard; whatever it returns, the user form comes back
+                // Esc goes back to the keyboard, and through the console step again
                 Stage::User => match self.user_form(ui) {
                     Ok(()) if skip_summary => return Ok(()),
                     Ok(()) => Stage::Summary,
-                    Err(Stop::Back) if self.preset("keyboard").is_none() => {
-                        let _ = self.keyboard_form(ui);
-                        Stage::User
-                    }
+                    Err(Stop::Back) => self.keyboard_stage(),
                     Err(e) => return Err(e),
                 },
-                Stage::Summary => {
-                    if self.summary(ui)? {
-                        return Ok(());
-                    }
-                    Stage::Change
-                }
-                // "change" on the summary: language, then keyboard, then the user form again
-                Stage::Change => {
-                    if self.preset("language").is_none() && self.locales.is_some() {
-                        self.language_form(ui);
-                    }
-                    if !self.a.defer_provisioning && self.preset("keyboard").is_none() {
-                        let _ = self.keyboard_form(ui);
-                    }
-                    Stage::User
-                }
+                // "change" (or Esc) on the summary: language, keyboard, then the user form again
+                Stage::Summary => match self.summary(ui) {
+                    Ok(true) => return Ok(()),
+                    Ok(false) | Err(Stop::Back) => Stage::Language,
+                    Err(e) => return Err(e),
+                },
             }
         }
     }
