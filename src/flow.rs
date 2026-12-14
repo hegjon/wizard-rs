@@ -260,23 +260,26 @@ impl Setup {
         let omarchy = env_or("OMARCHY_PATH", "/usr/share/omarchy");
         let presets = preset_file(&env_or("PRESET_FILE", &format!("{share}/preset.json")));
 
-        // The timezone list and the geo guess run while the visitor reads the greeter.
-        let geo = std::thread::spawn(|| {
-            let z = if let Ok(p) = std::env::var("OMARCHY_TIMEZONES_FILE") {
-                std::fs::read_to_string(p)
-                    .unwrap_or_default()
-                    .lines()
-                    .map(String::from)
-                    .collect()
-            } else {
-                form::zones()
-            };
-            let g = if std::env::var("OMARCHY_NO_GEO").is_ok() {
-                None
-            } else {
-                form::guess_timezone()
-            };
-            (z, g)
+        // The timezone list and the geo guess run while the visitor reads the greeter, unless
+        // the timezone is preset and never asked.
+        let geo = (!presets.contains_key("timezone")).then(|| {
+            std::thread::spawn(|| {
+                let z = if let Ok(p) = std::env::var("OMARCHY_TIMEZONES_FILE") {
+                    std::fs::read_to_string(p)
+                        .unwrap_or_default()
+                        .lines()
+                        .map(String::from)
+                        .collect()
+                } else {
+                    form::zones()
+                };
+                let g = if std::env::var("OMARCHY_NO_GEO").is_ok() {
+                    None
+                } else {
+                    form::guess_timezone()
+                };
+                (z, g)
+            })
         });
 
         let defaults = [
@@ -318,7 +321,7 @@ impl Setup {
             omarchy,
             f,
             a,
-            geo: Some(geo),
+            geo,
             zones: None,
         };
         if let Some(label) = s.preset("keyboard").map(str::to_string) {
