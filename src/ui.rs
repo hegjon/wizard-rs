@@ -278,7 +278,7 @@ impl Ui {
 
     /// The welcome: true when the visitor asked to just try.
     pub fn greeter(&mut self, g: &mut Greeter, ready: &str) -> Result<bool, Stop> {
-        // nothing of the greeter stays on screen
+        // nothing of the greeter stays on screen, but after Ctrl+C
         self.cut = 0;
         let mut marked = false;
         let mut anim: Option<std::process::Child> = None;
@@ -302,7 +302,11 @@ impl Ui {
             match event::read() {
                 Ok(Event::Key(k)) if k.kind == KeyEventKind::Press => {
                     if ctrl(&k, 'c') {
-                        break Err(Sig);
+                        // SIGINT ends bash's greeter with the screen as it was: kept, the
+                        // cursor under the choices.
+                        self.cut = below + 4 + g.try_.is_some() as u16;
+                        halt(&mut anim);
+                        return Err(Sig);
                     }
                     if let Some(r) = g.key(&k) {
                         break r;
@@ -410,14 +414,8 @@ fn onlcr(tty: &std::fs::File, on: bool) {
 /// leaves its colours on the logo and the tty's modes its own.
 fn stop(term: &mut Term, anim: &mut Option<std::process::Child>) {
     use std::io::Write;
-    let Some(mut c) = anim.take() else { return };
-    // SIGTERM as the bash greeter's `kill`: ttfx lets go of the tty cleanly,
-    // where SIGKILL can cut an escape sequence short and swallow what follows.
-    // SAFETY: a plain kill(2) on our own child, not yet reaped.
-    unsafe { libc::kill(c.id() as libc::pid_t, libc::SIGTERM) };
-    let _ = c.wait();
-    if let Ok(t) = std::fs::File::open("/dev/tty") {
-        onlcr(&t, false);
+    if !halt(anim) {
+        return;
     }
     // Not term.clear(): that asks crossterm for the cursor position, which
     // writes its query to stdout (the JSON channel) and waits 2s for a reply
@@ -427,6 +425,22 @@ fn stop(term: &mut Term, anim: &mut Option<std::process::Child>) {
     let _ = term.draw(|_| {});
     let _ = write!(term.backend_mut(), "\x1b[0m\x1b[H\x1b[2J");
     let _ = term.backend_mut().flush();
+}
+
+/// Ends the animation, leaving its last frame on screen; false when none ran.
+fn halt(anim: &mut Option<std::process::Child>) -> bool {
+    let Some(mut c) = anim.take() else {
+        return false;
+    };
+    // SIGTERM as the bash greeter's `kill`: ttfx lets go of the tty cleanly,
+    // where SIGKILL can cut an escape sequence short and swallow what follows.
+    // SAFETY: a plain kill(2) on our own child, not yet reaped.
+    unsafe { libc::kill(c.id() as libc::pid_t, libc::SIGTERM) };
+    let _ = c.wait();
+    if let Ok(t) = std::fs::File::open("/dev/tty") {
+        onlcr(&t, false);
+    }
+    true
 }
 
 // ---------------------------------------------------------------- greeter

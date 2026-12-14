@@ -645,7 +645,7 @@ impl Setup {
     }
 
     /// The screens before the disk step, until the answers are complete. Err is the visitor
-    /// giving up: Ctrl+C on the greeter or the user form, or Esc with no screen to go back to.
+    /// giving up: Ctrl+C on the user form or the summary, or Esc with no screen to go back to.
     fn prompts(&mut self, ui: &mut Ui) -> Result<(), Stop> {
         let oem = env("OMARCHY_OEM") == "1";
         let ask_language = !oem && self.preset("language").is_none() && self.locales.is_some();
@@ -661,12 +661,13 @@ impl Setup {
         };
         loop {
             stage = match stage {
-                Stage::Greeter => {
-                    if self.greeter(ui)? {
-                        ui.quit(TRY, "")
-                    }
-                    Stage::Language
-                }
+                // Ctrl+C: bash's greeter leaves ISIG on, so SIGINT ends the script with 130 and
+                // the screen as it was, without abort's message.
+                Stage::Greeter => match self.greeter(ui) {
+                    Ok(true) => ui.quit(TRY, ""),
+                    Ok(false) => Stage::Language,
+                    Err(_) => ui.quit(130, ""),
+                },
                 Stage::Language => {
                     if ask_language {
                         self.language_form(ui);
