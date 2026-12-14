@@ -603,7 +603,7 @@ impl Setup {
         }
     }
 
-    /// The review table; false (the "change" button, or Esc) sends the flow back to the language.
+    /// The review table; anything but "yes" sends the flow back to the language.
     fn summary(&mut self, ui: &mut Ui) -> Result<bool, Stop> {
         let t = |k: &str| self.iso.t(k, &[]);
         let mut rows = vec![(t("summary.field"), t("summary.value"))];
@@ -645,7 +645,7 @@ impl Setup {
     }
 
     /// The screens before the disk step, until the answers are complete. Err is the visitor
-    /// giving up: Ctrl+C on the user form or the summary, or Esc with no screen to go back to.
+    /// giving up: Ctrl+C on the user form, or Esc with no screen to go back to.
     fn prompts(&mut self, ui: &mut Ui) -> Result<(), Stop> {
         let oem = env("OMARCHY_OEM") == "1";
         let ask_language = !oem && self.preset("language").is_none() && self.locales.is_some();
@@ -691,11 +691,11 @@ impl Setup {
                     Err(Stop::Back) => self.keyboard_stage(),
                     Err(e) => return Err(e),
                 },
-                // "change" (or Esc) on the summary: language, keyboard, then the user form again
+                // Anything but "yes" on the summary, Ctrl+C too, is bash's "change": language,
+                // keyboard, then the user form again.
                 Stage::Summary => match self.summary(ui) {
                     Ok(true) => return Ok(()),
-                    Ok(false) | Err(Stop::Back) => Stage::Language,
-                    Err(e) => return Err(e),
+                    Ok(false) | Err(_) => Stage::Language,
                 },
             }
         }
